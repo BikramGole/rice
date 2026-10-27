@@ -15,11 +15,11 @@ ShellRoot {
     property string accentColor: "#89b4fa"      // Material 3 Accent
     property string surfaceColor: "#181825"     // Surface background
     property string surfaceElevated: "#25273a"  // Elevated cards
-    property int barTopMargin: 14               // Floating top margin
-    property int barSideMargin: 18              // Floating side margins
-    property int barHeight: 40                  // Bar height
-    property int barRadius: 20                  // Bar pill roundness
-    property int barBottomGap: 8                // Gap below bar to tiled windows
+    property int barTopMargin: 6                // Floating top margin
+    property int barSideMargin: 12              // Floating side margins
+    property int barHeight: 30                  // Bar height
+    property int barRadius: 15                  // Bar pill roundness
+    property int barBottomGap: 4                // Gap below bar to tiled windows
     property bool showWindowTitle: true         // Toggle window title
     property string settingsTab: "theme"        // "theme", "bar", "system"
 
@@ -34,6 +34,47 @@ ShellRoot {
     property int currentBrightness: 85
     property int currentVolume: 20
     property bool isAudioMuted: false
+
+    // Dynamic Workspaces List & Focused Workspace
+    property var activeWorkspacesList: [1]
+    property int focusedWorkspaceId: 1
+
+    Process {
+        id: wsQueryProc
+        command: ["sh", "-c", "hyprctl activeworkspace -j 2>/dev/null; echo '---SPLIT---'; hyprctl workspaces -j 2>/dev/null"]
+        stdout: StdioCollector {
+            onTextChanged: {
+                if (!text || !text.includes("---SPLIT---")) return;
+                try {
+                    let parts = text.split("---SPLIT---");
+                    let activeWs = JSON.parse(parts[0]);
+                    let allWs = JSON.parse(parts[1]);
+                    let focId = (activeWs && activeWs.id) ? activeWs.id : 1;
+                    focusedWorkspaceId = focId;
+
+                    let ids = new Set();
+                    if (focId > 0) ids.add(focId);
+                    if (Array.isArray(allWs)) {
+                        for (let w of allWs) {
+                            if (w && w.windows > 0 && w.id > 0) {
+                                ids.add(w.id);
+                            }
+                        }
+                    }
+                    let arr = Array.from(ids);
+                    arr.sort((a, b) => a - b);
+                    activeWorkspacesList = arr.length > 0 ? arr : [1];
+                } catch(e) {}
+            }
+        }
+    }
+
+    Connections {
+        target: Hyprland
+        function onRawEvent(name, data) {
+            wsQueryProc.running = true;
+        }
+    }
 
     // Hardware Sysfs Files
     FileView {
@@ -90,6 +131,7 @@ ShellRoot {
             currentBrightness = Math.round((curB / maxB) * 100);
 
             volQueryProc.running = true;
+            wsQueryProc.running = true;
         }
     }
 
@@ -265,20 +307,18 @@ ShellRoot {
             right: true
         }
         margins {
-            top: barTopMargin
-            left: barSideMargin
-            right: barSideMargin
+            top: 0
+            left: 0
+            right: 0
         }
         implicitHeight: barHeight
-        exclusiveZone: barTopMargin + barHeight + barBottomGap
-        color: "transparent"
-        surfaceFormat.opaque: false
+        exclusiveZone: barHeight
+        color: surfaceColor
 
         function switchWorkspace(wsNum) {
-            if (Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === wsNum) {
-                return;
-            }
+            focusedWorkspaceId = wsNum;
             Hyprland.dispatch("hl.dsp.focus({ workspace = " + wsNum + " })");
+            wsQueryProc.running = true;
         }
 
         function launchMenu() {
@@ -306,20 +346,20 @@ ShellRoot {
             muteQueryProc.running = true;
             scanWifi(false);
             scanBt();
+            wsQueryProc.running = true;
         }
 
-        // Floating rounded container (borderless clean pill)
+        // Clean edge-to-edge container
         Rectangle {
             id: barBackground
             anchors.fill: parent
-            radius: barRadius
             color: surfaceColor
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                spacing: 12
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: 8
 
                 // ==================== LEFT: Launcher & Workspaces ====================
                 RowLayout {
@@ -329,16 +369,16 @@ ShellRoot {
                     // App Launcher Button
                     Rectangle {
                         id: launcherBtn
-                        implicitWidth: 32
-                        implicitHeight: 28
-                        radius: 14
+                        implicitWidth: 28
+                        implicitHeight: 24
+                        radius: 12
                         color: launcherMouse.containsMouse ? "#45475a" : "#313244"
 
                         Text {
                             anchors.centerIn: parent
                             text: "󰀻"
                             font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 15
+                            font.pixelSize: 13
                             color: launcherMouse.containsMouse ? "#cdd6f4" : accentColor
                         }
 
@@ -351,30 +391,31 @@ ShellRoot {
                         }
                     }
 
-                    // Workspace Switcher (1 2 3 4 5)
+                    // Dynamic Workspace Switcher
+                    // Dynamic Workspace Switcher (shows only workspaces with windows + active)
                     Row {
-                        spacing: 4
+                        spacing: 3
 
                         Repeater {
-                            model: [1, 2, 3, 4, 5]
+                            model: activeWorkspacesList
 
                             Rectangle {
                                 id: wsButton
                                 required property int modelData
                                 required property int index
 
-                                property bool isFocused: Hyprland.focusedWorkspace ? (Hyprland.focusedWorkspace.id === modelData) : (modelData === 1)
+                                property bool isFocused: focusedWorkspaceId === modelData
 
-                                implicitWidth: 28
-                                implicitHeight: 28
-                                radius: 14
+                                implicitWidth: 24
+                                implicitHeight: 24
+                                radius: 12
                                 color: isFocused ? accentColor : (wsMouse.containsMouse ? "#313244" : "transparent")
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: wsButton.modelData.toString()
                                     font.family: "JetBrainsMonoNL Nerd Font Mono"
-                                    font.pixelSize: 12
+                                    font.pixelSize: 11
                                     font.bold: wsButton.isFocused
                                     color: wsButton.isFocused ? "#11111b" : (wsMouse.containsMouse ? "#cdd6f4" : "#a6adc8")
                                 }
@@ -384,7 +425,9 @@ ShellRoot {
                                     anchors.fill: parent
                                     hoverEnabled: true
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: bar.switchWorkspace(wsButton.modelData)
+                                    onClicked: {
+                                        bar.switchWorkspace(wsButton.modelData);
+                                    }
                                 }
                             }
                         }
@@ -400,19 +443,19 @@ ShellRoot {
                 Rectangle {
                     id: titlePill
                     Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
-                    implicitHeight: 28
-                    implicitWidth: Math.min(windowTitleText.implicitWidth + 24, 460)
-                    radius: 14
+                    implicitHeight: 24
+                    implicitWidth: Math.min(windowTitleText.implicitWidth + 20, 400)
+                    radius: 12
                     color: surfaceElevated
                     visible: showWindowTitle && (Hyprland.activeToplevel && Hyprland.activeToplevel.title && Hyprland.activeToplevel.title.trim() !== "")
 
                     Text {
                         id: windowTitleText
                         anchors.centerIn: parent
-                        width: Math.min(implicitWidth, parent.implicitWidth - 20)
+                        width: Math.min(implicitWidth, parent.implicitWidth - 16)
                         text: (Hyprland.activeToplevel && Hyprland.activeToplevel.title) ? Hyprland.activeToplevel.title : ""
                         font.family: "JetBrainsMonoNL Nerd Font Mono"
-                        font.pixelSize: 12
+                        font.pixelSize: 11
                         font.weight: Font.Medium
                         color: "#cdd6f4"
                         elide: Text.ElideRight
@@ -433,15 +476,15 @@ ShellRoot {
                     // WiFi Indicator Pill
                     Rectangle {
                         id: wifiPill
-                        implicitHeight: 28
-                        implicitWidth: wifiRow.implicitWidth + 16
-                        radius: 14
+                        implicitHeight: 24
+                        implicitWidth: wifiRow.implicitWidth + 12
+                        radius: 12
                         color: (activePopup === "wifi") ? "#45475a" : (wifiMouse.containsMouse ? "#313244" : surfaceElevated)
 
                         RowLayout {
                             id: wifiRow
                             anchors.centerIn: parent
-                            spacing: 5
+                            spacing: 4
 
                             Text {
                                 text: bar.isWifiActive ? "󰤨" : "󰤭"
@@ -472,15 +515,15 @@ ShellRoot {
                     // Bluetooth Indicator Pill
                     Rectangle {
                         id: btPill
-                        implicitHeight: 28
-                        implicitWidth: btRow.implicitWidth + 16
-                        radius: 14
+                        implicitHeight: 24
+                        implicitWidth: btRow.implicitWidth + 12
+                        radius: 12
                         color: (activePopup === "bluetooth") ? "#45475a" : (btMouse.containsMouse ? "#313244" : surfaceElevated)
 
                         RowLayout {
                             id: btRow
                             anchors.centerIn: parent
-                            spacing: 5
+                            spacing: 4
 
                             Text {
                                 text: bar.isBtActive ? "󰂯" : "󰂲"
@@ -510,9 +553,9 @@ ShellRoot {
 
                     // Battery Indicator (Opens Android Quick Settings Overview)
                     Rectangle {
-                        implicitHeight: 28
-                        implicitWidth: batRow.implicitWidth + 16
-                        radius: 14
+                        implicitHeight: 24
+                        implicitWidth: batRow.implicitWidth + 12
+                        radius: 12
                         color: (activePopup === "overview") ? "#45475a" : (batMouse.containsMouse ? "#313244" : surfaceElevated)
 
                         RowLayout {
@@ -560,9 +603,9 @@ ShellRoot {
 
                     // Time Indicator (Opens Android Quick Settings Overview)
                     Rectangle {
-                        implicitHeight: 28
-                        implicitWidth: timeRow.implicitWidth + 18
-                        radius: 14
+                        implicitHeight: 24
+                        implicitWidth: timeRow.implicitWidth + 14
+                        radius: 12
                         color: (activePopup === "overview") ? accentColor : (timeMouse.containsMouse ? "#45475a" : "#313244")
 
                         RowLayout {
@@ -614,8 +657,8 @@ ShellRoot {
             right: true
         }
         margins {
-            top: barTopMargin + barHeight + barBottomGap
-            right: barSideMargin
+            top: barHeight + 4
+            right: 8
         }
         implicitWidth: 380
         implicitHeight: 520
