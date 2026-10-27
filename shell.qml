@@ -56,8 +56,9 @@ ShellRoot {
                     if (focId > 0) ids.add(focId);
                     if (Array.isArray(allWs)) {
                         for (let w of allWs) {
-                            if (w && w.windows > 0 && w.id > 0) {
-                                ids.add(w.id);
+                            let wid = (w && w.id && w.id > 0) ? w.id : (w ? parseInt(w.name) : 0);
+                            if (w && w.windows > 0 && !isNaN(wid) && wid > 0) {
+                                ids.add(wid);
                             }
                         }
                     }
@@ -71,7 +72,10 @@ ShellRoot {
 
     Connections {
         target: Hyprland
-        function onRawEvent(name, data) {
+        function onRawEvent(event) {
+            wsQueryProc.running = true;
+        }
+        function onFocusedWorkspaceChanged() {
             wsQueryProc.running = true;
         }
     }
