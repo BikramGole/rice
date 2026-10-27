@@ -64,11 +64,16 @@ ShellRoot {
         }
 
         function switchWorkspace(wsNum) {
-            // Dispatch using Hyprland Lua syntax required by this system's Hyprland setup
-            cmdRunner.exec(["hyprctl", "dispatch", "hl.dsp.focus({ workspace = " + wsNum + " })"]);
-            try {
-                Hyprland.dispatch("hl.dsp.focus({ workspace = " + wsNum + " })");
-            } catch (e) {}
+            // Prevent workspace_back_and_forth bounce if already on this workspace
+            if (Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === wsNum) {
+                return;
+            }
+            // Single atomic dispatch via Hyprland IPC
+            Hyprland.dispatch("hl.dsp.focus({ workspace = " + wsNum + " })");
+        }
+
+        function launchMenu() {
+            Hyprland.dispatch("hl.dsp.exec_cmd(\"fuzzel\")");
         }
 
         // State properties
@@ -127,7 +132,7 @@ ShellRoot {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            cmdRunner.exec(["fuzzel"]);
+                            bar.launchMenu();
                         }
                     }
                 }
