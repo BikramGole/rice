@@ -8,8 +8,20 @@ import QtQuick
 import QtQuick.Layouts
 
 ShellRoot {
-    // Active popup view: "" (closed), "overview", "wifi", "bluetooth"
+    // Active popup view: "" (closed), "overview", "wifi", "bluetooth", "settings"
     property string activePopup: ""
+
+    // Dynamic Dank Material Shell (DMS) Theming & Geometry
+    property string accentColor: "#89b4fa"      // Material 3 Accent
+    property string surfaceColor: "#181825"     // Surface background
+    property string surfaceElevated: "#25273a"  // Elevated cards
+    property int barTopMargin: 14               // Floating top margin
+    property int barSideMargin: 18              // Floating side margins
+    property int barHeight: 40                  // Bar height
+    property int barRadius: 20                  // Bar pill roundness
+    property int barBottomGap: 8                // Gap below bar to tiled windows
+    property bool showWindowTitle: true         // Toggle window title
+    property string settingsTab: "theme"        // "theme", "bar", "system"
 
     // Models for WiFi & Bluetooth
     property var wifiListModel: []
@@ -219,6 +231,8 @@ ShellRoot {
                 scanBt();
                 volQueryProc.running = true;
                 muteQueryProc.running = true;
+            } else if (tab === "settings") {
+                // Opened DMS Settings Hub
             }
         }
     }
@@ -251,12 +265,12 @@ ShellRoot {
             right: true
         }
         margins {
-            top: 8
-            left: 14
-            right: 14
+            top: barTopMargin
+            left: barSideMargin
+            right: barSideMargin
         }
-        implicitHeight: 40
-        exclusiveZone: 54
+        implicitHeight: barHeight
+        exclusiveZone: barTopMargin + barHeight + barBottomGap
         color: "transparent"
 
         function switchWorkspace(wsNum) {
@@ -297,8 +311,8 @@ ShellRoot {
         Rectangle {
             id: barBackground
             anchors.fill: parent
-            radius: 20
-            color: "#181825"
+            radius: barRadius
+            color: surfaceColor
             border.color: "#313244"
             border.width: 1
 
@@ -326,7 +340,7 @@ ShellRoot {
                             text: "󰀻"
                             font.family: "JetBrainsMonoNL Nerd Font Mono"
                             font.pixelSize: 15
-                            color: launcherMouse.containsMouse ? "#cdd6f4" : "#89b4fa"
+                            color: launcherMouse.containsMouse ? "#cdd6f4" : accentColor
                         }
 
                         MouseArea {
@@ -355,7 +369,7 @@ ShellRoot {
                                 implicitWidth: 28
                                 implicitHeight: 28
                                 radius: 14
-                                color: isFocused ? "#89b4fa" : (wsMouse.containsMouse ? "#313244" : "transparent")
+                                color: isFocused ? accentColor : (wsMouse.containsMouse ? "#313244" : "transparent")
 
                                 Text {
                                     anchors.centerIn: parent
@@ -390,10 +404,10 @@ ShellRoot {
                     implicitHeight: 28
                     implicitWidth: Math.min(windowTitleText.implicitWidth + 24, 460)
                     radius: 14
-                    color: "#1e1e2e"
+                    color: surfaceElevated
                     border.color: "#313244"
                     border.width: 1
-                    visible: (Hyprland.activeToplevel && Hyprland.activeToplevel.title && Hyprland.activeToplevel.title.trim() !== "")
+                    visible: showWindowTitle && (Hyprland.activeToplevel && Hyprland.activeToplevel.title && Hyprland.activeToplevel.title.trim() !== "")
 
                     Text {
                         id: windowTitleText
@@ -414,7 +428,7 @@ ShellRoot {
                     Layout.fillWidth: true
                 }
 
-                // ==================== RIGHT: WiFi, BT, Battery, Time ====================
+                // ==================== RIGHT: WiFi, BT, Battery, Time, Settings ====================
                 RowLayout {
                     spacing: 8
                     Layout.alignment: Qt.AlignVCenter
@@ -425,8 +439,8 @@ ShellRoot {
                         implicitHeight: 28
                         implicitWidth: wifiRow.implicitWidth + 16
                         radius: 14
-                        color: (activePopup === "wifi") ? "#45475a" : (wifiMouse.containsMouse ? "#313244" : "#1e1e2e")
-                        border.color: (activePopup === "wifi") ? "#89b4fa" : "#313244"
+                        color: (activePopup === "wifi") ? "#45475a" : (wifiMouse.containsMouse ? "#313244" : surfaceElevated)
+                        border.color: (activePopup === "wifi") ? accentColor : "#313244"
                         border.width: 1
 
                         RowLayout {
@@ -466,8 +480,8 @@ ShellRoot {
                         implicitHeight: 28
                         implicitWidth: btRow.implicitWidth + 16
                         radius: 14
-                        color: (activePopup === "bluetooth") ? "#45475a" : (btMouse.containsMouse ? "#313244" : "#1e1e2e")
-                        border.color: (activePopup === "bluetooth") ? "#89b4fa" : "#313244"
+                        color: (activePopup === "bluetooth") ? "#45475a" : (btMouse.containsMouse ? "#313244" : surfaceElevated)
+                        border.color: (activePopup === "bluetooth") ? accentColor : "#313244"
                         border.width: 1
 
                         RowLayout {
@@ -479,7 +493,7 @@ ShellRoot {
                                 text: bar.isBtActive ? "󰂯" : "󰂲"
                                 font.family: "JetBrainsMonoNL Nerd Font Mono"
                                 font.pixelSize: 13
-                                color: bar.isBtActive ? "#89b4fa" : "#6c7086"
+                                color: bar.isBtActive ? accentColor : "#6c7086"
                             }
 
                             Text {
@@ -506,8 +520,8 @@ ShellRoot {
                         implicitHeight: 28
                         implicitWidth: batRow.implicitWidth + 16
                         radius: 14
-                        color: (activePopup === "overview") ? "#45475a" : (batMouse.containsMouse ? "#313244" : "#1e1e2e")
-                        border.color: (activePopup === "overview") ? "#89b4fa" : "#313244"
+                        color: (activePopup === "overview") ? "#45475a" : (batMouse.containsMouse ? "#313244" : surfaceElevated)
+                        border.color: (activePopup === "overview") ? accentColor : "#313244"
                         border.width: 1
 
                         RowLayout {
@@ -558,8 +572,8 @@ ShellRoot {
                         implicitHeight: 28
                         implicitWidth: timeRow.implicitWidth + 18
                         radius: 14
-                        color: (activePopup === "overview") ? "#89b4fa" : (timeMouse.containsMouse ? "#45475a" : "#313244")
-                        border.color: (activePopup === "overview") ? "#89b4fa" : "#45475a"
+                        color: (activePopup === "overview") ? accentColor : (timeMouse.containsMouse ? "#45475a" : "#313244")
+                        border.color: (activePopup === "overview") ? accentColor : "#45475a"
                         border.width: 1
 
                         RowLayout {
@@ -596,6 +610,33 @@ ShellRoot {
                             onClicked: togglePopup("overview")
                         }
                     }
+
+                    // DMS Settings Button
+                    Rectangle {
+                        id: settingsBtn
+                        implicitHeight: 28
+                        implicitWidth: 28
+                        radius: 14
+                        color: (activePopup === "settings") ? accentColor : (settingsBarMouse.containsMouse ? "#45475a" : "#313244")
+                        border.color: (activePopup === "settings") ? accentColor : "#45475a"
+                        border.width: 1
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "󰒓"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 13
+                            color: (activePopup === "settings") ? "#11111b" : "#cdd6f4"
+                        }
+
+                        MouseArea {
+                            id: settingsBarMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: togglePopup("settings")
+                        }
+                    }
                 }
             }
         }
@@ -611,8 +652,8 @@ ShellRoot {
             right: true
         }
         margins {
-            top: 54
-            right: 14
+            top: barTopMargin + barHeight + barBottomGap
+            right: barSideMargin
         }
         implicitWidth: 380
         implicitHeight: 520
@@ -624,7 +665,7 @@ ShellRoot {
         Rectangle {
             anchors.fill: parent
             radius: 28
-            color: "#181825"
+            color: surfaceColor
             border.color: "#313244"
             border.width: 1
 
@@ -668,6 +709,27 @@ ShellRoot {
                         // Quick Control Icons
                         RowLayout {
                             spacing: 8
+
+                            Rectangle {
+                                implicitWidth: 32
+                                implicitHeight: 32
+                                radius: 16
+                                color: settingsMouse.containsMouse ? "#45475a" : "#25273a"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰒓"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 14
+                                    color: (activePopup === "settings") ? accentColor : "#cdd6f4"
+                                }
+                                MouseArea {
+                                    id: settingsMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: togglePopup("settings")
+                                }
+                            }
 
                             Rectangle {
                                 implicitWidth: 32
@@ -1834,6 +1896,576 @@ ShellRoot {
                                 }
                             }
                         }
+                    }
+                }
+
+                // =============================================================
+                // VIEW 4: DANK MATERIAL SHELL (DMS) SETTINGS HUB
+                // =============================================================
+                ColumnLayout {
+                    visible: activePopup === "settings"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 12
+
+                    // Settings Header
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Rectangle {
+                            implicitWidth: 32
+                            implicitHeight: 32
+                            radius: 16
+                            color: backSetMouse.containsMouse ? "#45475a" : "#25273a"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰁍"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 14
+                                color: "#cdd6f4"
+                            }
+                            MouseArea {
+                                id: backSetMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: activePopup = "overview"
+                            }
+                        }
+
+                        ColumnLayout {
+                            spacing: 1
+                            Layout.leftMargin: 6
+                            Text {
+                                text: "DMS Settings"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 16
+                                font.bold: true
+                                color: "#cdd6f4"
+                            }
+                            Text {
+                                text: "Dank Material Shell Controls"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 10
+                                color: "#a6adc8"
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Rectangle {
+                            implicitWidth: 30
+                            implicitHeight: 30
+                            radius: 15
+                            color: closeSetMouse.containsMouse ? "#45475a" : "#25273a"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰅖"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: "#f38ba8"
+                            }
+                            MouseArea {
+                                id: closeSetMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: activePopup = ""
+                            }
+                        }
+                    }
+
+                    // Material 3 Navigation Segmented Chips
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { id: "theme", label: "🎨 Theme" },
+                                { id: "bar", label: "󰮯 Bar" },
+                                { id: "system", label: "⚙ System" }
+                            ]
+
+                            Rectangle {
+                                id: tabBtn
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 32
+                                radius: 16
+                                color: settingsTab === tabBtn.modelData.id ? accentColor : "#25273a"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: tabBtn.modelData.label
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 11
+                                    font.bold: settingsTab === tabBtn.modelData.id
+                                    color: settingsTab === tabBtn.modelData.id ? "#11111b" : "#cdd6f4"
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: settingsTab = tabBtn.modelData.id
+                                }
+                            }
+                        }
+                    }
+
+                    // TAB 1: THEME & MATERIAL 3 ACCENTS
+                    ColumnLayout {
+                        visible: settingsTab === "theme"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 12
+
+                        // Accent Color Palette
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 96
+                            radius: 16
+                            color: "#25273a"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                Text {
+                                    text: "Material 3 Accent"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+
+                                RowLayout {
+                                    spacing: 14
+                                    Repeater {
+                                        model: [
+                                            { name: "Blue", color: "#89b4fa" },
+                                            { name: "Mauve", color: "#cba6f7" },
+                                            { name: "Green", color: "#a6e3a1" },
+                                            { name: "Peach", color: "#fab387" },
+                                            { name: "Pink", color: "#f5c2e7" }
+                                        ]
+
+                                        Rectangle {
+                                            id: colorDot
+                                            required property var modelData
+                                            implicitWidth: 34
+                                            implicitHeight: 34
+                                            radius: 17
+                                            color: colorDot.modelData.color
+                                            border.color: accentColor === colorDot.modelData.color ? "#ffffff" : "transparent"
+                                            border.width: 2
+
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "✓"
+                                                visible: accentColor === colorDot.modelData.color
+                                                font.pixelSize: 13
+                                                font.bold: true
+                                                color: "#11111b"
+                                            }
+
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: accentColor = colorDot.modelData.color
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Background Dark Mode Style
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 84
+                            radius: 16
+                            color: "#25273a"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                Text {
+                                    text: "Surface Theme"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+
+                                RowLayout {
+                                    spacing: 8
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: 32
+                                        radius: 16
+                                        color: surfaceColor === "#181825" ? accentColor : "#313244"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "Catppuccin Mocha"
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                            color: surfaceColor === "#181825" ? "#11111b" : "#cdd6f4"
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                surfaceColor = "#181825";
+                                                surfaceElevated = "#25273a";
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: 32
+                                        radius: 16
+                                        color: surfaceColor === "#0f0f17" ? accentColor : "#313244"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "Pure AMOLED Black"
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                            color: surfaceColor === "#0f0f17" ? "#11111b" : "#cdd6f4"
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                surfaceColor = "#0f0f17";
+                                                surfaceElevated = "#181825";
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillHeight: true }
+                    }
+
+                    // TAB 2: BAR GEOMETRY (DANK BAR)
+                    ColumnLayout {
+                        visible: settingsTab === "bar"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 12
+
+                        // Top Float Gap (Screen Top Margin)
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 88
+                            radius: 16
+                            color: "#25273a"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                Text {
+                                    text: "Float Distance from Top Screen Edge"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+
+                                RowLayout {
+                                    spacing: 8
+                                    Repeater {
+                                        model: [
+                                            { label: "Subtle (10px)", val: 10 },
+                                            { label: "Floating (14px)", val: 14 },
+                                            { label: "Spacious (20px)", val: 20 }
+                                        ]
+                                        Rectangle {
+                                            id: topGapBtn
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            implicitHeight: 30
+                                            radius: 15
+                                            color: barTopMargin === topGapBtn.modelData.val ? accentColor : "#313244"
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: topGapBtn.modelData.label
+                                                font.pixelSize: 10
+                                                font.bold: barTopMargin === topGapBtn.modelData.val
+                                                color: barTopMargin === topGapBtn.modelData.val ? "#11111b" : "#cdd6f4"
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: barTopMargin = topGapBtn.modelData.val
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bar Corner Roundness
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 88
+                            radius: 16
+                            color: "#25273a"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                Text {
+                                    text: "Bar Corner Radius (Roundness)"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+
+                                RowLayout {
+                                    spacing: 8
+                                    Repeater {
+                                        model: [
+                                            { label: "Rounded (14px)", val: 14 },
+                                            { label: "Pill (20px)", val: 20 },
+                                            { label: "Full Capsule (26px)", val: 26 }
+                                        ]
+                                        Rectangle {
+                                            id: radiusBtn
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            implicitHeight: 30
+                                            radius: 15
+                                            color: barRadius === radiusBtn.modelData.val ? accentColor : "#313244"
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: radiusBtn.modelData.label
+                                                font.pixelSize: 10
+                                                font.bold: barRadius === radiusBtn.modelData.val
+                                                color: barRadius === radiusBtn.modelData.val ? "#11111b" : "#cdd6f4"
+                                            }
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: barRadius = radiusBtn.modelData.val
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Window Title Pill Toggle
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 52
+                            radius: 16
+                            color: "#25273a"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 14
+
+                                Text {
+                                    text: "Show Focused Window Title Pill"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Rectangle {
+                                    implicitWidth: 44
+                                    implicitHeight: 24
+                                    radius: 12
+                                    color: showWindowTitle ? accentColor : "#313244"
+
+                                    Rectangle {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: showWindowTitle ? parent.width - width - 2 : 2
+                                        implicitWidth: 20
+                                        implicitHeight: 20
+                                        radius: 10
+                                        color: showWindowTitle ? "#11111b" : "#a6adc8"
+                                        Behavior on x { NumberAnimation { duration: 150 } }
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: showWindowTitle = !showWindowTitle
+                                    }
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillHeight: true }
+                    }
+
+                    // TAB 3: SYSTEM & HYPRLAND ACTIONS
+                    ColumnLayout {
+                        visible: settingsTab === "system"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 12
+
+                        // Compositor Actions
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 90
+                            radius: 16
+                            color: "#25273a"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                Text {
+                                    text: "Hyprland Compositor Actions"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+
+                                RowLayout {
+                                    spacing: 8
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: 32
+                                        radius: 16
+                                        color: "#313244"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰖲 Toggle Blur"
+                                            font.pixelSize: 11
+                                            color: "#cdd6f4"
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: actionRunner.exec(["sh", "-c", "hyprctl keyword decoration:blur:enabled $(hyprctl getoption decoration:blur:enabled | grep -q 'int: 1' && echo 0 || echo 1)"])
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: 32
+                                        radius: 16
+                                        color: "#313244"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰅃 Reload Hypr"
+                                            font.pixelSize: 11
+                                            color: "#cdd6f4"
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: actionRunner.exec(["hyprctl", "reload"])
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // External System Managers
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 90
+                            radius: 16
+                            color: "#25273a"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 8
+
+                                Text {
+                                    text: "System Control Utilities"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+
+                                RowLayout {
+                                    spacing: 8
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: 32
+                                        radius: 16
+                                        color: "#313244"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰓃 Pavucontrol"
+                                            font.pixelSize: 10
+                                            color: "#cdd6f4"
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: actionRunner.exec(["pavucontrol"])
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: 32
+                                        radius: 16
+                                        color: "#313244"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰂯 Blueman"
+                                            font.pixelSize: 10
+                                            color: "#cdd6f4"
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: actionRunner.exec(["blueman-manager"])
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: 32
+                                        radius: 16
+                                        color: "#313244"
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "󰤨 Network"
+                                            font.pixelSize: 10
+                                            color: "#cdd6f4"
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: actionRunner.exec(["nm-connection-editor"])
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillHeight: true }
                     }
                 }
             }
