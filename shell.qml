@@ -250,9 +250,14 @@ ShellRoot {
             left: true
             right: true
         }
-        implicitHeight: 38
-        exclusiveZone: 38
-        color: "#181825"
+        margins {
+            top: 8
+            left: 14
+            right: 14
+        }
+        implicitHeight: 40
+        exclusiveZone: 54
+        color: "transparent"
 
         function switchWorkspace(wsNum) {
             if (Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === wsNum) {
@@ -288,306 +293,308 @@ ShellRoot {
             scanBt();
         }
 
-        // Bottom border line
+        // Floating rounded container
         Rectangle {
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 1
-            color: "#313244"
-        }
-
-        RowLayout {
+            id: barBackground
             anchors.fill: parent
-            anchors.leftMargin: 12
-            anchors.rightMargin: 12
-            spacing: 12
+            radius: 20
+            color: "#181825"
+            border.color: "#313244"
+            border.width: 1
 
-            // ==================== LEFT: Launcher & Workspaces ====================
             RowLayout {
-                spacing: 8
-                Layout.alignment: Qt.AlignVCenter
+                anchors.fill: parent
+                anchors.leftMargin: 10
+                anchors.rightMargin: 10
+                spacing: 12
 
-                // App Launcher Button
+                // ==================== LEFT: Launcher & Workspaces ====================
+                RowLayout {
+                    spacing: 8
+                    Layout.alignment: Qt.AlignVCenter
+
+                    // App Launcher Button
+                    Rectangle {
+                        id: launcherBtn
+                        implicitWidth: 32
+                        implicitHeight: 28
+                        radius: 14
+                        color: launcherMouse.containsMouse ? "#45475a" : "#313244"
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "󰀻"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 15
+                            color: launcherMouse.containsMouse ? "#cdd6f4" : "#89b4fa"
+                        }
+
+                        MouseArea {
+                            id: launcherMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: bar.launchMenu()
+                        }
+                    }
+
+                    // Workspace Switcher (1 2 3 4 5)
+                    Row {
+                        spacing: 4
+
+                        Repeater {
+                            model: [1, 2, 3, 4, 5]
+
+                            Rectangle {
+                                id: wsButton
+                                required property int modelData
+                                required property int index
+
+                                property bool isFocused: Hyprland.focusedWorkspace ? (Hyprland.focusedWorkspace.id === modelData) : (modelData === 1)
+
+                                implicitWidth: 28
+                                implicitHeight: 28
+                                radius: 14
+                                color: isFocused ? "#89b4fa" : (wsMouse.containsMouse ? "#313244" : "transparent")
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: wsButton.modelData.toString()
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: wsButton.isFocused
+                                    color: wsButton.isFocused ? "#11111b" : (wsMouse.containsMouse ? "#cdd6f4" : "#a6adc8")
+                                }
+
+                                MouseArea {
+                                    id: wsMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: bar.switchWorkspace(wsButton.modelData)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Spacer
+                Item {
+                    Layout.fillWidth: true
+                }
+
+                // ==================== MIDDLE: Focused Window Title ====================
                 Rectangle {
-                    id: launcherBtn
-                    implicitWidth: 32
+                    id: titlePill
+                    Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
                     implicitHeight: 28
-                    radius: 8
-                    color: launcherMouse.containsMouse ? "#45475a" : "#313244"
+                    implicitWidth: Math.min(windowTitleText.implicitWidth + 24, 460)
+                    radius: 14
+                    color: "#1e1e2e"
+                    border.color: "#313244"
+                    border.width: 1
+                    visible: (Hyprland.activeToplevel && Hyprland.activeToplevel.title && Hyprland.activeToplevel.title.trim() !== "")
 
                     Text {
+                        id: windowTitleText
                         anchors.centerIn: parent
-                        text: "󰀻"
+                        width: Math.min(implicitWidth, parent.implicitWidth - 20)
+                        text: (Hyprland.activeToplevel && Hyprland.activeToplevel.title) ? Hyprland.activeToplevel.title : ""
                         font.family: "JetBrainsMonoNL Nerd Font Mono"
-                        font.pixelSize: 15
-                        color: launcherMouse.containsMouse ? "#cdd6f4" : "#89b4fa"
-                    }
-
-                    MouseArea {
-                        id: launcherMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: bar.launchMenu()
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                        color: "#cdd6f4"
+                        elide: Text.ElideRight
+                        horizontalAlignment: Text.AlignHCenter
                     }
                 }
 
-                // Workspace Switcher (1 2 3 4 5)
-                Row {
-                    spacing: 4
+                // Spacer
+                Item {
+                    Layout.fillWidth: true
+                }
 
-                    Repeater {
-                        model: [1, 2, 3, 4, 5]
+                // ==================== RIGHT: WiFi, BT, Battery, Time ====================
+                RowLayout {
+                    spacing: 8
+                    Layout.alignment: Qt.AlignVCenter
 
-                        Rectangle {
-                            id: wsButton
-                            required property int modelData
-                            required property int index
+                    // WiFi Indicator Pill
+                    Rectangle {
+                        id: wifiPill
+                        implicitHeight: 28
+                        implicitWidth: wifiRow.implicitWidth + 16
+                        radius: 14
+                        color: (activePopup === "wifi") ? "#45475a" : (wifiMouse.containsMouse ? "#313244" : "#1e1e2e")
+                        border.color: (activePopup === "wifi") ? "#89b4fa" : "#313244"
+                        border.width: 1
 
-                            property bool isFocused: Hyprland.focusedWorkspace ? (Hyprland.focusedWorkspace.id === modelData) : (modelData === 1)
-
-                            implicitWidth: 28
-                            implicitHeight: 26
-                            radius: 8
-                            color: isFocused ? "#89b4fa" : (wsMouse.containsMouse ? "#313244" : "transparent")
+                        RowLayout {
+                            id: wifiRow
+                            anchors.centerIn: parent
+                            spacing: 5
 
                             Text {
-                                anchors.centerIn: parent
-                                text: wsButton.modelData.toString()
+                                text: bar.isWifiActive ? "󰤨" : "󰤭"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: bar.isWifiActive ? "#a6e3a1" : "#f38ba8"
+                            }
+
+                            Text {
+                                text: currentConnectedSsid !== "" ? currentConnectedSsid : (bar.isWifiActive ? "WiFi" : "Off")
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                color: "#cdd6f4"
+                                elide: Text.ElideRight
+                                Layout.maximumWidth: 100
+                            }
+                        }
+
+                        MouseArea {
+                            id: wifiMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: togglePopup("wifi")
+                        }
+                    }
+
+                    // Bluetooth Indicator Pill
+                    Rectangle {
+                        id: btPill
+                        implicitHeight: 28
+                        implicitWidth: btRow.implicitWidth + 16
+                        radius: 14
+                        color: (activePopup === "bluetooth") ? "#45475a" : (btMouse.containsMouse ? "#313244" : "#1e1e2e")
+                        border.color: (activePopup === "bluetooth") ? "#89b4fa" : "#313244"
+                        border.width: 1
+
+                        RowLayout {
+                            id: btRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            Text {
+                                text: bar.isBtActive ? "󰂯" : "󰂲"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: bar.isBtActive ? "#89b4fa" : "#6c7086"
+                            }
+
+                            Text {
+                                text: btConnectedList.length > 0 ? btConnectedList[0].name : (bar.isBtActive ? "BT" : "Off")
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                color: "#cdd6f4"
+                                elide: Text.ElideRight
+                                Layout.maximumWidth: 80
+                            }
+                        }
+
+                        MouseArea {
+                            id: btMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: togglePopup("bluetooth")
+                        }
+                    }
+
+                    // Battery Indicator (Opens Android Quick Settings Overview)
+                    Rectangle {
+                        implicitHeight: 28
+                        implicitWidth: batRow.implicitWidth + 16
+                        radius: 14
+                        color: (activePopup === "overview") ? "#45475a" : (batMouse.containsMouse ? "#313244" : "#1e1e2e")
+                        border.color: (activePopup === "overview") ? "#89b4fa" : "#313244"
+                        border.width: 1
+
+                        RowLayout {
+                            id: batRow
+                            anchors.centerIn: parent
+                            spacing: 5
+
+                            Text {
+                                text: {
+                                    if (bar.batteryStatus.toLowerCase().includes("charging")) {
+                                        return "󰂄";
+                                    }
+                                    if (bar.batteryLevel >= 90) return "󰁹";
+                                    if (bar.batteryLevel >= 70) return "󰂀";
+                                    if (bar.batteryLevel >= 50) return "󰁾";
+                                    if (bar.batteryLevel >= 30) return "󰁼";
+                                    if (bar.batteryLevel >= 15) return "󰁺";
+                                    return "󰂃";
+                                }
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: {
+                                    if (bar.batteryStatus.toLowerCase().includes("charging")) return "#a6e3a1";
+                                    if (bar.batteryLevel <= 20) return "#f38ba8";
+                                    return "#f9e2af";
+                                }
+                            }
+
+                            Text {
+                                text: bar.batteryLevel + "%"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                color: "#cdd6f4"
+                            }
+                        }
+
+                        MouseArea {
+                            id: batMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: togglePopup("overview")
+                        }
+                    }
+
+                    // Time Indicator (Opens Android Quick Settings Overview)
+                    Rectangle {
+                        implicitHeight: 28
+                        implicitWidth: timeRow.implicitWidth + 18
+                        radius: 14
+                        color: (activePopup === "overview") ? "#89b4fa" : (timeMouse.containsMouse ? "#45475a" : "#313244")
+                        border.color: (activePopup === "overview") ? "#89b4fa" : "#45475a"
+                        border.width: 1
+
+                        RowLayout {
+                            id: timeRow
+                            anchors.centerIn: parent
+                            spacing: 6
+
+                            Text {
+                                text: "󰥔"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: (activePopup === "overview") ? "#11111b" : "#fab387"
+                            }
+
+                            Text {
+                                text: Qt.formatDateTime(clock.date, "hh:mm A")
                                 font.family: "JetBrainsMonoNL Nerd Font Mono"
                                 font.pixelSize: 12
-                                font.bold: wsButton.isFocused
-                                color: wsButton.isFocused ? "#11111b" : (wsMouse.containsMouse ? "#cdd6f4" : "#a6adc8")
-                            }
+                                font.bold: true
+                                color: (activePopup === "overview") ? "#11111b" : "#cdd6f4"
 
-                            MouseArea {
-                                id: wsMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: bar.switchWorkspace(wsButton.modelData)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Spacer
-            Item {
-                Layout.fillWidth: true
-            }
-
-            // ==================== MIDDLE: Focused Window Title ====================
-            Rectangle {
-                Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
-                implicitHeight: 26
-                implicitWidth: Math.min(windowTitleText.implicitWidth + 24, 460)
-                radius: 8
-                color: "#1e1e2e"
-
-                Text {
-                    id: windowTitleText
-                    anchors.centerIn: parent
-                    width: parent.implicitWidth - 20
-                    text: {
-                        if (Hyprland.activeToplevel && Hyprland.activeToplevel.title) {
-                            return Hyprland.activeToplevel.title;
-                        }
-                        return "Desktop";
-                    }
-                    font.family: "JetBrainsMonoNL Nerd Font Mono"
-                    font.pixelSize: 12
-                    font.weight: Font.Medium
-                    color: "#cdd6f4"
-                    elide: Text.ElideRight
-                    horizontalAlignment: Text.AlignHCenter
-                }
-            }
-
-            // Spacer
-            Item {
-                Layout.fillWidth: true
-            }
-
-            // ==================== RIGHT: WiFi, BT, Battery, Time ====================
-            RowLayout {
-                spacing: 8
-                Layout.alignment: Qt.AlignVCenter
-
-                // WiFi Indicator Pill
-                Rectangle {
-                    id: wifiPill
-                    implicitHeight: 26
-                    implicitWidth: wifiRow.implicitWidth + 14
-                    radius: 8
-                    color: (activePopup === "wifi") ? "#45475a" : (wifiMouse.containsMouse ? "#313244" : "#1e1e2e")
-                    border.color: (activePopup === "wifi") ? "#89b4fa" : "transparent"
-                    border.width: 1
-
-                    RowLayout {
-                        id: wifiRow
-                        anchors.centerIn: parent
-                        spacing: 5
-
-                        Text {
-                            text: bar.isWifiActive ? "󰤨" : "󰤭"
-                            font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 13
-                            color: bar.isWifiActive ? "#a6e3a1" : "#f38ba8"
-                        }
-
-                        Text {
-                            text: currentConnectedSsid !== "" ? currentConnectedSsid : (bar.isWifiActive ? "WiFi" : "Off")
-                            font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 11
-                            color: "#cdd6f4"
-                            elide: Text.ElideRight
-                            Layout.maximumWidth: 100
-                        }
-                    }
-
-                    MouseArea {
-                        id: wifiMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: togglePopup("wifi")
-                    }
-                }
-
-                // Bluetooth Indicator Pill
-                Rectangle {
-                    id: btPill
-                    implicitHeight: 26
-                    implicitWidth: btRow.implicitWidth + 14
-                    radius: 8
-                    color: (activePopup === "bluetooth") ? "#45475a" : (btMouse.containsMouse ? "#313244" : "#1e1e2e")
-                    border.color: (activePopup === "bluetooth") ? "#89b4fa" : "transparent"
-                    border.width: 1
-
-                    RowLayout {
-                        id: btRow
-                        anchors.centerIn: parent
-                        spacing: 5
-
-                        Text {
-                            text: bar.isBtActive ? "󰂯" : "󰂲"
-                            font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 13
-                            color: bar.isBtActive ? "#89b4fa" : "#6c7086"
-                        }
-
-                        Text {
-                            text: btConnectedList.length > 0 ? btConnectedList[0].name : (bar.isBtActive ? "BT" : "Off")
-                            font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 11
-                            color: "#cdd6f4"
-                            elide: Text.ElideRight
-                            Layout.maximumWidth: 80
-                        }
-                    }
-
-                    MouseArea {
-                        id: btMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: togglePopup("bluetooth")
-                    }
-                }
-
-                // Battery Indicator (Opens Android Quick Settings Overview)
-                Rectangle {
-                    implicitHeight: 26
-                    implicitWidth: batRow.implicitWidth + 14
-                    radius: 8
-                    color: (activePopup === "overview") ? "#45475a" : (batMouse.containsMouse ? "#313244" : "#1e1e2e")
-                    border.color: (activePopup === "overview") ? "#89b4fa" : "transparent"
-                    border.width: 1
-
-                    RowLayout {
-                        id: batRow
-                        anchors.centerIn: parent
-                        spacing: 5
-
-                        Text {
-                            text: {
-                                if (bar.batteryStatus.toLowerCase().includes("charging")) {
-                                    return "󰂄";
+                                SystemClock {
+                                    id: clock
+                                    precision: SystemClock.Minutes
                                 }
-                                if (bar.batteryLevel >= 90) return "󰁹";
-                                if (bar.batteryLevel >= 70) return "󰂀";
-                                if (bar.batteryLevel >= 50) return "󰁾";
-                                if (bar.batteryLevel >= 30) return "󰁼";
-                                if (bar.batteryLevel >= 15) return "󰁺";
-                                return "󰂃";
-                            }
-                            font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 13
-                            color: {
-                                if (bar.batteryStatus.toLowerCase().includes("charging")) return "#a6e3a1";
-                                if (bar.batteryLevel <= 20) return "#f38ba8";
-                                return "#f9e2af";
                             }
                         }
 
-                        Text {
-                            text: bar.batteryLevel + "%"
-                            font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 11
-                            color: "#cdd6f4"
+                        MouseArea {
+                            id: timeMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: togglePopup("overview")
                         }
-                    }
-
-                    MouseArea {
-                        id: batMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: togglePopup("overview")
-                    }
-                }
-
-                // Time Indicator (Opens Android Quick Settings Overview)
-                Rectangle {
-                    implicitHeight: 26
-                    implicitWidth: timeRow.implicitWidth + 16
-                    radius: 8
-                    color: (activePopup === "overview") ? "#89b4fa" : (timeMouse.containsMouse ? "#45475a" : "#313244")
-
-                    RowLayout {
-                        id: timeRow
-                        anchors.centerIn: parent
-                        spacing: 6
-
-                        Text {
-                            text: "󰥔"
-                            font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 13
-                            color: (activePopup === "overview") ? "#11111b" : "#fab387"
-                        }
-
-                        Text {
-                            text: Qt.formatDateTime(clock.date, "hh:mm A")
-                            font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 12
-                            font.bold: true
-                            color: (activePopup === "overview") ? "#11111b" : "#cdd6f4"
-
-                            SystemClock {
-                                id: clock
-                                precision: SystemClock.Minutes
-                            }
-                        }
-                    }
-
-                    MouseArea {
-                        id: timeMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: togglePopup("overview")
                     }
                 }
             }
@@ -604,8 +611,8 @@ ShellRoot {
             right: true
         }
         margins {
-            top: 44
-            right: 12
+            top: 54
+            right: 14
         }
         implicitWidth: 380
         implicitHeight: 520
