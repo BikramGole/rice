@@ -3,11 +3,27 @@ import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Bluetooth
 import Quickshell.Networking
+import Quickshell.Wayland
 import QtQuick
 import QtQuick.Layouts
 
 ShellRoot {
-    // Sysfs watchers for fast & reliable hardware fallback
+    // Active popup view: "" (closed), "overview", "wifi", "bluetooth"
+    property string activePopup: ""
+
+    // Models for WiFi & Bluetooth
+    property var wifiListModel: []
+    property string currentConnectedSsid: ""
+    property int currentConnectedSignal: 0
+    property var btPairedList: []
+    property var btConnectedList: []
+
+    // Hardware states
+    property int currentBrightness: 85
+    property int currentVolume: 20
+    property bool isAudioMuted: false
+
+    // Hardware Sysfs Files
     FileView {
         id: batCapFile
         path: "/sys/class/power_supply/BAT0/capacity"
@@ -32,7 +48,19 @@ ShellRoot {
         preload: true
     }
 
-    // Refresh sysfs states every 3 seconds
+    FileView {
+        id: brightFile
+        path: "/sys/class/backlight/intel_backlight/brightness"
+        preload: true
+    }
+
+    FileView {
+        id: brightMaxFile
+        path: "/sys/class/backlight/intel_backlight/max_brightness"
+        preload: true
+    }
+
+    // Refresh hardware monitors periodically
     Timer {
         id: refreshTimer
         interval: 3000
@@ -44,9 +72,177 @@ ShellRoot {
             bar.isWifiActive = (netOperFile.text().trim() === "up") || Networking.wifiEnabled;
             let btState = btRfkillFile.text().trim();
             bar.isBtActive = (btState === "1") || (Bluetooth.defaultAdapter ? Bluetooth.defaultAdapter.enabled : false);
+
+            let curB = parseInt(brightFile.text().trim()) || 800;
+            let maxB = parseInt(brightMaxFile.text().trim()) || 976;
+            currentBrightness = Math.round((curB / maxB) * 100);
+
+            volQueryProc.running = true;
         }
     }
 
+    // Volume Query Process
+    Process {
+        id: volQueryProc
+        command: ["pamixer", "--get-volume"]
+        stdout: StdioCollector {
+            onTextChanged: {
+                let v = parseInt(text.trim());
+                if (!isNaN(v)) currentVolume = v;
+            }
+        }
+    }
+
+    // Mute Query Process
+    Process {
+        id: muteQueryProc
+        command: ["pamixer", "--get-mute"]
+        stdout: StdioCollector {
+            onTextChanged: {
+                isAudioMuted = (text.trim() === "true");
+            }
+        }
+    }
+
+    // WiFi Scanner Process
+    Process {
+        id: wifiScanner
+        command: ["sh", "-c", "nmcli -t -f ACTIVE,SSID,SIGNAL,SECURITY dev wifi list --rescan no 2>/dev/null"]
+        stdout: StdioCollector {
+            onTextChanged: {
+                if (!text) return;
+                let lines = text.trim().split("\n");
+                let list = [];
+                let seen = {};
+                let connSsid = "";
+                let connSig = 0;
+
+                for (let l of lines) {
+                    let parts = l.split(":");
+                    if (parts.length >= 3) {
+                        let active = parts[0] === "yes";
+                        let ssid = parts[1].trim();
+                        let signal = parseInt(parts[2]) || 0;
+                        let sec = parts.slice(3).join(":") || "";
+
+                        if (!ssid || seen[ssid]) continue;
+                        seen[ssid] = true;
+
+                        if (active) {
+                            connSsid = ssid;
+                            connSig = signal;
+                        }
+
+                        list.push({
+                            active: active,
+                            ssid: ssid,
+                            signal: signal,
+                            security: sec
+                        });
+                    }
+                }
+                wifiListModel = list;
+                currentConnectedSsid = connSsid;
+                currentConnectedSignal = connSig;
+            }
+        }
+    }
+
+    // Bluetooth Scanner Process
+    Process {
+        id: btScanner
+        command: ["sh", "-c", "bluetoothctl devices 2>/dev/null; echo '---CONNECTED---'; bluetoothctl devices Connected 2>/dev/null"]
+        stdout: StdioCollector {
+            onTextChanged: {
+                if (!text) return;
+                let sections = text.split("---CONNECTED---");
+                let pairedRaw = sections[0] || "";
+                let connRaw = sections[1] || "";
+
+                let connMap = {};
+                for (let l of connRaw.trim().split("\n")) {
+                    let m = l.match(/^Device\s+([0-9A-F:]+)\s+(.+)$/i);
+                    if (m) connMap[m[1]] = m[2];
+                }
+
+                let paired = [];
+                let conn = [];
+                let seen = {};
+
+                for (let l of pairedRaw.trim().split("\n")) {
+                    let m = l.match(/^Device\s+([0-9A-F:]+)\s+(.+)$/i);
+                    if (m) {
+                        let mac = m[1];
+                        let name = m[2];
+                        if (seen[mac]) continue;
+                        seen[mac] = true;
+                        let isConn = !!connMap[mac];
+                        let item = { mac: mac, name: name, connected: isConn };
+                        paired.push(item);
+                        if (isConn) conn.push(item);
+                    }
+                }
+
+                btPairedList = paired;
+                btConnectedList = conn;
+            }
+        }
+    }
+
+    // General Action Process Runner
+    Process {
+        id: actionRunner
+    }
+
+    function scanWifi(rescan) {
+        if (rescan) {
+            actionRunner.exec(["nmcli", "dev", "wifi", "rescan"]);
+        }
+        wifiScanner.running = true;
+    }
+
+    function scanBt() {
+        btScanner.running = true;
+    }
+
+    function togglePopup(tab) {
+        if (activePopup === tab) {
+            activePopup = "";
+        } else {
+            activePopup = tab;
+            if (tab === "wifi") {
+                scanWifi(false);
+            } else if (tab === "bluetooth") {
+                scanBt();
+            } else if (tab === "overview") {
+                scanWifi(false);
+                scanBt();
+                volQueryProc.running = true;
+                muteQueryProc.running = true;
+            }
+        }
+    }
+
+    function setBrightness(pct) {
+        let val = Math.max(5, Math.min(100, Math.round(pct)));
+        currentBrightness = val;
+        actionRunner.exec(["brightnessctl", "set", val + "%"]);
+    }
+
+    function setVolume(pct) {
+        let val = Math.max(0, Math.min(100, Math.round(pct)));
+        currentVolume = val;
+        actionRunner.exec(["pamixer", "--set-volume", val.toString()]);
+    }
+
+    function toggleMute() {
+        actionRunner.exec(["pamixer", "--toggle-mute"]);
+        isAudioMuted = !isAudioMuted;
+    }
+
+    // =========================================================================
+    // TOP BAR WINDOW
+    // =========================================================================
     PanelWindow {
         id: bar
         anchors {
@@ -58,17 +254,10 @@ ShellRoot {
         exclusiveZone: 38
         color: "#181825"
 
-        // Process runner for dispatching commands and launchers
-        Process {
-            id: cmdRunner
-        }
-
         function switchWorkspace(wsNum) {
-            // Prevent workspace_back_and_forth bounce if already on this workspace
             if (Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === wsNum) {
                 return;
             }
-            // Single atomic dispatch via Hyprland IPC
             Hyprland.dispatch("hl.dsp.focus({ workspace = " + wsNum + " })");
         }
 
@@ -88,9 +277,18 @@ ShellRoot {
             isWifiActive = (netOperFile.text().trim() === "up") || Networking.wifiEnabled;
             let btState = btRfkillFile.text().trim();
             isBtActive = (btState === "1") || (Bluetooth.defaultAdapter ? Bluetooth.defaultAdapter.enabled : false);
+
+            let curB = parseInt(brightFile.text().trim()) || 800;
+            let maxB = parseInt(brightMaxFile.text().trim()) || 976;
+            currentBrightness = Math.round((curB / maxB) * 100);
+
+            volQueryProc.running = true;
+            muteQueryProc.running = true;
+            scanWifi(false);
+            scanBt();
         }
 
-        // Bottom subtle border line
+        // Bottom border line
         Rectangle {
             anchors.bottom: parent.bottom
             anchors.left: parent.left
@@ -115,7 +313,7 @@ ShellRoot {
                     id: launcherBtn
                     implicitWidth: 32
                     implicitHeight: 28
-                    radius: 6
+                    radius: 8
                     color: launcherMouse.containsMouse ? "#45475a" : "#313244"
 
                     Text {
@@ -131,9 +329,7 @@ ShellRoot {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            bar.launchMenu();
-                        }
+                        onClicked: bar.launchMenu()
                     }
                 }
 
@@ -153,7 +349,7 @@ ShellRoot {
 
                             implicitWidth: 28
                             implicitHeight: 26
-                            radius: 6
+                            radius: 8
                             color: isFocused ? "#89b4fa" : (wsMouse.containsMouse ? "#313244" : "transparent")
 
                             Text {
@@ -170,9 +366,7 @@ ShellRoot {
                                 anchors.fill: parent
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    bar.switchWorkspace(wsButton.modelData);
-                                }
+                                onClicked: bar.switchWorkspace(wsButton.modelData)
                             }
                         }
                     }
@@ -189,7 +383,7 @@ ShellRoot {
                 Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
                 implicitHeight: 26
                 implicitWidth: Math.min(windowTitleText.implicitWidth + 24, 460)
-                radius: 6
+                radius: 8
                 color: "#1e1e2e"
 
                 Text {
@@ -221,12 +415,15 @@ ShellRoot {
                 spacing: 8
                 Layout.alignment: Qt.AlignVCenter
 
-                // WiFi Indicator
+                // WiFi Indicator Pill
                 Rectangle {
+                    id: wifiPill
                     implicitHeight: 26
                     implicitWidth: wifiRow.implicitWidth + 14
-                    radius: 6
-                    color: "#1e1e2e"
+                    radius: 8
+                    color: (activePopup === "wifi") ? "#45475a" : (wifiMouse.containsMouse ? "#313244" : "#1e1e2e")
+                    border.color: (activePopup === "wifi") ? "#89b4fa" : "transparent"
+                    border.width: 1
 
                     RowLayout {
                         id: wifiRow
@@ -241,20 +438,33 @@ ShellRoot {
                         }
 
                         Text {
-                            text: bar.isWifiActive ? "WiFi" : "Off"
+                            text: currentConnectedSsid !== "" ? currentConnectedSsid : (bar.isWifiActive ? "WiFi" : "Off")
                             font.family: "JetBrainsMonoNL Nerd Font Mono"
                             font.pixelSize: 11
                             color: "#cdd6f4"
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: 100
                         }
+                    }
+
+                    MouseArea {
+                        id: wifiMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: togglePopup("wifi")
                     }
                 }
 
-                // Bluetooth Indicator
+                // Bluetooth Indicator Pill
                 Rectangle {
+                    id: btPill
                     implicitHeight: 26
                     implicitWidth: btRow.implicitWidth + 14
-                    radius: 6
-                    color: "#1e1e2e"
+                    radius: 8
+                    color: (activePopup === "bluetooth") ? "#45475a" : (btMouse.containsMouse ? "#313244" : "#1e1e2e")
+                    border.color: (activePopup === "bluetooth") ? "#89b4fa" : "transparent"
+                    border.width: 1
 
                     RowLayout {
                         id: btRow
@@ -269,20 +479,32 @@ ShellRoot {
                         }
 
                         Text {
-                            text: bar.isBtActive ? "BT" : "Off"
+                            text: btConnectedList.length > 0 ? btConnectedList[0].name : (bar.isBtActive ? "BT" : "Off")
                             font.family: "JetBrainsMonoNL Nerd Font Mono"
                             font.pixelSize: 11
                             color: "#cdd6f4"
+                            elide: Text.ElideRight
+                            Layout.maximumWidth: 80
                         }
+                    }
+
+                    MouseArea {
+                        id: btMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: togglePopup("bluetooth")
                     }
                 }
 
-                // Battery Indicator
+                // Battery Indicator (Opens Android Quick Settings Overview)
                 Rectangle {
                     implicitHeight: 26
                     implicitWidth: batRow.implicitWidth + 14
-                    radius: 6
-                    color: "#1e1e2e"
+                    radius: 8
+                    color: (activePopup === "overview") ? "#45475a" : (batMouse.containsMouse ? "#313244" : "#1e1e2e")
+                    border.color: (activePopup === "overview") ? "#89b4fa" : "transparent"
+                    border.width: 1
 
                     RowLayout {
                         id: batRow
@@ -317,14 +539,22 @@ ShellRoot {
                             color: "#cdd6f4"
                         }
                     }
+
+                    MouseArea {
+                        id: batMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: togglePopup("overview")
+                    }
                 }
 
-                // Time Indicator
+                // Time Indicator (Opens Android Quick Settings Overview)
                 Rectangle {
                     implicitHeight: 26
                     implicitWidth: timeRow.implicitWidth + 16
-                    radius: 6
-                    color: "#313244"
+                    radius: 8
+                    color: (activePopup === "overview") ? "#89b4fa" : (timeMouse.containsMouse ? "#45475a" : "#313244")
 
                     RowLayout {
                         id: timeRow
@@ -335,7 +565,7 @@ ShellRoot {
                             text: "󰥔"
                             font.family: "JetBrainsMonoNL Nerd Font Mono"
                             font.pixelSize: 13
-                            color: "#fab387"
+                            color: (activePopup === "overview") ? "#11111b" : "#fab387"
                         }
 
                         Text {
@@ -343,11 +573,1258 @@ ShellRoot {
                             font.family: "JetBrainsMonoNL Nerd Font Mono"
                             font.pixelSize: 12
                             font.bold: true
-                            color: "#cdd6f4"
+                            color: (activePopup === "overview") ? "#11111b" : "#cdd6f4"
 
                             SystemClock {
                                 id: clock
                                 precision: SystemClock.Minutes
+                            }
+                        }
+                    }
+
+                    MouseArea {
+                        id: timeMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: togglePopup("overview")
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // ANDROID / DMS-INSPIRED MATERIAL YOU QUICK SETTINGS PANEL
+    // =========================================================================
+    PanelWindow {
+        id: quickSettingsPopup
+        anchors {
+            top: true
+            right: true
+        }
+        margins {
+            top: 44
+            right: 12
+        }
+        implicitWidth: 380
+        implicitHeight: 520
+        color: "transparent"
+        WlrLayershell.layer: WlrLayer.Overlay
+        visible: activePopup !== ""
+
+        // Main Material You Surface Card
+        Rectangle {
+            anchors.fill: parent
+            radius: 28
+            color: "#181825"
+            border.color: "#313244"
+            border.width: 1
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 18
+                spacing: 14
+
+                // =============================================================
+                // VIEW 1: MAIN ANDROID QUICK SETTINGS OVERVIEW
+                // =============================================================
+                ColumnLayout {
+                    visible: activePopup === "overview"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 14
+
+                    // Top Status Bar: Clock + System Icons
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        ColumnLayout {
+                            spacing: 0
+                            Text {
+                                text: Qt.formatDateTime(clock.date, "hh:mm")
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 22
+                                font.bold: true
+                                color: "#cdd6f4"
+                            }
+                            Text {
+                                text: Qt.formatDateTime(clock.date, "dddd, MMMM d")
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                color: "#a6adc8"
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // Quick Control Icons
+                        RowLayout {
+                            spacing: 8
+
+                            Rectangle {
+                                implicitWidth: 32
+                                implicitHeight: 32
+                                radius: 16
+                                color: "#25273a"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰌾"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 13
+                                    color: "#cdd6f4"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: actionRunner.exec(["hyprlock"])
+                                }
+                            }
+
+                            Rectangle {
+                                implicitWidth: 32
+                                implicitHeight: 32
+                                radius: 16
+                                color: "#25273a"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰅖"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 13
+                                    color: "#f38ba8"
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: activePopup = ""
+                                }
+                            }
+                        }
+                    }
+
+                    // 2x2 Android Quick Settings Tiles Grid
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 2
+                        rowSpacing: 10
+                        columnSpacing: 10
+
+                        // 1. Internet Tile
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 60
+                            radius: 18
+                            color: bar.isWifiActive ? "#89b4fa" : "#25273a"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                spacing: 10
+
+                                Rectangle {
+                                    implicitWidth: 36
+                                    implicitHeight: 36
+                                    radius: 18
+                                    color: bar.isWifiActive ? "#11111b" : "#313244"
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "󰤨"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 16
+                                        color: bar.isWifiActive ? "#89b4fa" : "#a6adc8"
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    spacing: 1
+                                    Layout.fillWidth: true
+                                    Text {
+                                        text: "Internet"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                        color: bar.isWifiActive ? "#11111b" : "#cdd6f4"
+                                    }
+                                    Text {
+                                        text: currentConnectedSsid !== "" ? currentConnectedSsid : (bar.isWifiActive ? "Active" : "Off")
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 11
+                                        color: bar.isWifiActive ? "#313244" : "#a6adc8"
+                                        elide: Text.ElideRight
+                                        Layout.maximumWidth: 95
+                                    }
+                                }
+
+                                Text {
+                                    text: "󰅂"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 14
+                                    color: bar.isWifiActive ? "#11111b" : "#6c7086"
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: togglePopup("wifi")
+                            }
+                        }
+
+                        // 2. Bluetooth Tile
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 60
+                            radius: 18
+                            color: bar.isBtActive ? "#cba6f7" : "#25273a"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                spacing: 10
+
+                                Rectangle {
+                                    implicitWidth: 36
+                                    implicitHeight: 36
+                                    radius: 18
+                                    color: bar.isBtActive ? "#11111b" : "#313244"
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "󰂯"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 16
+                                        color: bar.isBtActive ? "#cba6f7" : "#a6adc8"
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    spacing: 1
+                                    Layout.fillWidth: true
+                                    Text {
+                                        text: "Bluetooth"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                        color: bar.isBtActive ? "#11111b" : "#cdd6f4"
+                                    }
+                                    Text {
+                                        text: btConnectedList.length > 0 ? btConnectedList[0].name : (bar.isBtActive ? "On" : "Off")
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 11
+                                        color: bar.isBtActive ? "#313244" : "#a6adc8"
+                                        elide: Text.ElideRight
+                                        Layout.maximumWidth: 95
+                                    }
+                                }
+
+                                Text {
+                                    text: "󰅂"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 14
+                                    color: bar.isBtActive ? "#11111b" : "#6c7086"
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: togglePopup("bluetooth")
+                            }
+                        }
+
+                        // 3. Audio Mute Tile
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 60
+                            radius: 18
+                            color: !isAudioMuted ? "#a6e3a1" : "#25273a"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                spacing: 10
+
+                                Rectangle {
+                                    implicitWidth: 36
+                                    implicitHeight: 36
+                                    radius: 18
+                                    color: !isAudioMuted ? "#11111b" : "#313244"
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: !isAudioMuted ? "󰕾" : "󰝟"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 16
+                                        color: !isAudioMuted ? "#a6e3a1" : "#f38ba8"
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    spacing: 1
+                                    Text {
+                                        text: "Sound"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                        color: !isAudioMuted ? "#11111b" : "#cdd6f4"
+                                    }
+                                    Text {
+                                        text: isAudioMuted ? "Muted" : (currentVolume + "%")
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 11
+                                        color: !isAudioMuted ? "#313244" : "#a6adc8"
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: toggleMute()
+                            }
+                        }
+
+                        // 4. Night Light Tile
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 60
+                            radius: 18
+                            color: "#25273a"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                spacing: 10
+
+                                Rectangle {
+                                    implicitWidth: 36
+                                    implicitHeight: 36
+                                    radius: 18
+                                    color: "#313244"
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "󰖔"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 16
+                                        color: "#f9e2af"
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    spacing: 1
+                                    Text {
+                                        text: "Dark Mode"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 13
+                                        font.bold: true
+                                        color: "#cdd6f4"
+                                    }
+                                    Text {
+                                        text: "Always on"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 11
+                                        color: "#a6adc8"
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Material 3 Brightness Slider Pill
+                    Rectangle {
+                        id: brightSlider
+                        Layout.fillWidth: true
+                        implicitHeight: 46
+                        radius: 23
+                        color: "#25273a"
+                        clip: true
+
+                        Rectangle {
+                            width: parent.width * (currentBrightness / 100)
+                            height: parent.height
+                            radius: 23
+                            color: "#f9e2af"
+                            opacity: 0.9
+                            Behavior on width { NumberAnimation { duration: 80 } }
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 16
+
+                            Text {
+                                text: "󰃠"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 16
+                                color: (currentBrightness > 25) ? "#11111b" : "#cdd6f4"
+                            }
+
+                            Text {
+                                text: "Brightness"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 12
+                                font.bold: true
+                                color: (currentBrightness > 45) ? "#11111b" : "#cdd6f4"
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Text {
+                                text: currentBrightness + "%"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 12
+                                font.bold: true
+                                color: (currentBrightness > 80) ? "#11111b" : "#cdd6f4"
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            function updatePos(mouse) {
+                                let pct = (mouse.x / width) * 100;
+                                setBrightness(pct);
+                            }
+                            onClicked: mouse => updatePos(mouse)
+                            onPositionChanged: mouse => {
+                                if (pressed) updatePos(mouse);
+                            }
+                        }
+                    }
+
+                    // Material 3 Volume Slider Pill
+                    Rectangle {
+                        id: volSlider
+                        Layout.fillWidth: true
+                        implicitHeight: 46
+                        radius: 23
+                        color: "#25273a"
+                        clip: true
+
+                        Rectangle {
+                            width: isAudioMuted ? 0 : parent.width * (currentVolume / 100)
+                            height: parent.height
+                            radius: 23
+                            color: "#89b4fa"
+                            opacity: 0.9
+                            Behavior on width { NumberAnimation { duration: 80 } }
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 16
+
+                            Text {
+                                text: isAudioMuted ? "󰝟" : (currentVolume > 50 ? "󰕾" : "󰖀")
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 16
+                                color: (currentVolume > 25 && !isAudioMuted) ? "#11111b" : "#cdd6f4"
+                            }
+
+                            Text {
+                                text: isAudioMuted ? "Media Muted" : "Media Volume"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 12
+                                font.bold: true
+                                color: (currentVolume > 50 && !isAudioMuted) ? "#11111b" : "#cdd6f4"
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Text {
+                                text: isAudioMuted ? "0%" : (currentVolume + "%")
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 12
+                                font.bold: true
+                                color: (currentVolume > 80 && !isAudioMuted) ? "#11111b" : "#cdd6f4"
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            function updatePos(mouse) {
+                                let pct = (mouse.x / width) * 100;
+                                setVolume(pct);
+                            }
+                            onClicked: mouse => updatePos(mouse)
+                            onPositionChanged: mouse => {
+                                if (pressed) updatePos(mouse);
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillHeight: true }
+
+                    // Bottom Battery Hero Pill
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 48
+                        radius: 16
+                        color: "#25273a"
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+
+                            Text {
+                                text: {
+                                    if (bar.batteryStatus.toLowerCase().includes("charging")) return "󰂄";
+                                    if (bar.batteryLevel >= 90) return "󰁹";
+                                    if (bar.batteryLevel >= 50) return "󰁾";
+                                    return "󰁺";
+                                }
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 16
+                                color: bar.batteryStatus.toLowerCase().includes("charging") ? "#a6e3a1" : "#f9e2af"
+                            }
+
+                            ColumnLayout {
+                                spacing: 0
+                                Text {
+                                    text: "Battery: " + bar.batteryLevel + "%"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+                                Text {
+                                    text: bar.batteryStatus.toLowerCase().includes("charging") ? "Charging rapidly" : "Standard discharge"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 10
+                                    color: "#a6adc8"
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Rectangle {
+                                implicitHeight: 26
+                                implicitWidth: 70
+                                radius: 13
+                                color: "#313244"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Healthy"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 10
+                                    color: "#a6e3a1"
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // VIEW 2: DETAILED WIFI INTERFACE (ANDROID STYLE)
+                // =============================================================
+                ColumnLayout {
+                    visible: activePopup === "wifi"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 12
+
+                    // Sub-page Navigation Header
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Rectangle {
+                            implicitWidth: 32
+                            implicitHeight: 32
+                            radius: 16
+                            color: backWifiMouse.containsMouse ? "#45475a" : "#25273a"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰁍"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 14
+                                color: "#cdd6f4"
+                            }
+                            MouseArea {
+                                id: backWifiMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: activePopup = "overview"
+                            }
+                        }
+
+                        Text {
+                            text: "Internet"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 16
+                            font.bold: true
+                            color: "#cdd6f4"
+                            Layout.leftMargin: 6
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Rectangle {
+                            implicitWidth: 30
+                            implicitHeight: 30
+                            radius: 15
+                            color: closeWifiMouse.containsMouse ? "#45475a" : "#25273a"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰅖"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: "#f38ba8"
+                            }
+                            MouseArea {
+                                id: closeWifiMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: activePopup = ""
+                            }
+                        }
+                    }
+
+                    // Android Material Master Switch
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 56
+                        radius: 18
+                        color: "#25273a"
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+
+                            Rectangle {
+                                implicitWidth: 36
+                                implicitHeight: 36
+                                radius: 18
+                                color: bar.isWifiActive ? "#89b4fa" : "#313244"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰤨"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 16
+                                    color: bar.isWifiActive ? "#11111b" : "#a6adc8"
+                                }
+                            }
+
+                            ColumnLayout {
+                                spacing: 1
+                                Layout.leftMargin: 6
+                                Text {
+                                    text: "Wi-Fi"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 14
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+                                Text {
+                                    text: bar.isWifiActive ? "Turned on" : "Turned off"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 11
+                                    color: "#a6adc8"
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            // Android Switch
+                            Rectangle {
+                                implicitWidth: 48
+                                implicitHeight: 26
+                                radius: 13
+                                color: bar.isWifiActive ? "#89b4fa" : "#313244"
+
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: bar.isWifiActive ? parent.width - width - 3 : 3
+                                    implicitWidth: 20
+                                    implicitHeight: 20
+                                    radius: 10
+                                    color: bar.isWifiActive ? "#11111b" : "#a6adc8"
+                                    Behavior on x { NumberAnimation { duration: 150 } }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (bar.isWifiActive) {
+                                            actionRunner.exec(["nmcli", "radio", "wifi", "off"]);
+                                            bar.isWifiActive = false;
+                                        } else {
+                                            actionRunner.exec(["nmcli", "radio", "wifi", "on"]);
+                                            bar.isWifiActive = true;
+                                            scanWifi(false);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Connected Network Hero Card
+                    Rectangle {
+                        visible: currentConnectedSsid !== "" && bar.isWifiActive
+                        Layout.fillWidth: true
+                        implicitHeight: 62
+                        radius: 16
+                        color: "#313244"
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+
+                            Text {
+                                text: "󰤨"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 20
+                                color: "#a6e3a1"
+                            }
+
+                            ColumnLayout {
+                                spacing: 2
+                                Layout.leftMargin: 6
+
+                                Text {
+                                    text: currentConnectedSsid
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                    elide: Text.ElideRight
+                                    Layout.maximumWidth: 160
+                                }
+
+                                Text {
+                                    text: "Connected • " + currentConnectedSignal + "% signal"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 11
+                                    color: "#a6e3a1"
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Rectangle {
+                                implicitHeight: 28
+                                implicitWidth: 80
+                                radius: 14
+                                color: disconnWifiMouse.containsMouse ? "#f38ba8" : "#45475a"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Disconnect"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    color: disconnWifiMouse.containsMouse ? "#11111b" : "#cdd6f4"
+                                }
+
+                                MouseArea {
+                                    id: disconnWifiMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        actionRunner.exec(["nmcli", "dev", "disconnect", "wlan0"]);
+                                        currentConnectedSsid = "";
+                                        scanWifi(false);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Available Networks Section Title
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+
+                        Text {
+                            text: "Available networks"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 12
+                            font.bold: true
+                            color: "#bac2de"
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Rectangle {
+                            implicitWidth: 26
+                            implicitHeight: 26
+                            radius: 13
+                            color: scanWifiMouse.containsMouse ? "#45475a" : "transparent"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰑐"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: "#89b4fa"
+                            }
+
+                            MouseArea {
+                                id: scanWifiMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: scanWifi(true)
+                            }
+                        }
+                    }
+
+                    // Available Networks List
+                    ListView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: 6
+                        model: wifiListModel
+
+                        delegate: Rectangle {
+                            required property var modelData
+                            visible: !modelData.active
+                            width: ListView.view.width
+                            implicitHeight: visible ? 42 : 0
+                            radius: 12
+                            color: itemMouse.containsMouse ? "#313244" : "#1e1e2e"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+
+                                Text {
+                                    text: {
+                                        let sig = modelData.signal;
+                                        if (sig >= 75) return "󰤨";
+                                        if (sig >= 50) return "󰤥";
+                                        if (sig >= 25) return "󰤢";
+                                        return "󰤟";
+                                    }
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 14
+                                    color: "#89b4fa"
+                                }
+
+                                Text {
+                                    text: modelData.ssid
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    color: "#cdd6f4"
+                                    elide: Text.ElideRight
+                                    Layout.maximumWidth: 170
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Text {
+                                    visible: modelData.security && modelData.security !== ""
+                                    text: "󰌾"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 11
+                                    color: "#a6adc8"
+                                    Layout.rightMargin: 4
+                                }
+
+                                Rectangle {
+                                    implicitHeight: 24
+                                    implicitWidth: 62
+                                    radius: 12
+                                    color: itemBtnMouse.containsMouse ? "#89b4fa" : "#45475a"
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "Connect"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        color: itemBtnMouse.containsMouse ? "#11111b" : "#cdd6f4"
+                                    }
+
+                                    MouseArea {
+                                        id: itemBtnMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            actionRunner.exec(["nmcli", "dev", "wifi", "connect", modelData.ssid]);
+                                            scanWifi(false);
+                                        }
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: itemMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    actionRunner.exec(["nmcli", "dev", "wifi", "connect", modelData.ssid]);
+                                    scanWifi(false);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // =============================================================
+                // VIEW 3: DETAILED BLUETOOTH INTERFACE (ANDROID STYLE)
+                // =============================================================
+                ColumnLayout {
+                    visible: activePopup === "bluetooth"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 12
+
+                    // Sub-page Navigation Header
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Rectangle {
+                            implicitWidth: 32
+                            implicitHeight: 32
+                            radius: 16
+                            color: backBtMouse.containsMouse ? "#45475a" : "#25273a"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰁍"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 14
+                                color: "#cdd6f4"
+                            }
+                            MouseArea {
+                                id: backBtMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: activePopup = "overview"
+                            }
+                        }
+
+                        Text {
+                            text: "Bluetooth"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 16
+                            font.bold: true
+                            color: "#cdd6f4"
+                            Layout.leftMargin: 6
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Rectangle {
+                            implicitWidth: 30
+                            implicitHeight: 30
+                            radius: 15
+                            color: closeBtMouse.containsMouse ? "#45475a" : "#25273a"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰅖"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: "#f38ba8"
+                            }
+                            MouseArea {
+                                id: closeBtMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: activePopup = ""
+                            }
+                        }
+                    }
+
+                    // Android Material Master Switch
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 56
+                        radius: 18
+                        color: "#25273a"
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+
+                            Rectangle {
+                                implicitWidth: 36
+                                implicitHeight: 36
+                                radius: 18
+                                color: bar.isBtActive ? "#89b4fa" : "#313244"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰂯"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 16
+                                    color: bar.isBtActive ? "#11111b" : "#a6adc8"
+                                }
+                            }
+
+                            ColumnLayout {
+                                spacing: 1
+                                Layout.leftMargin: 6
+                                Text {
+                                    text: "Bluetooth"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 14
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+                                Text {
+                                    text: bar.isBtActive ? "Turned on" : "Turned off"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 11
+                                    color: "#a6adc8"
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Rectangle {
+                                implicitWidth: 48
+                                implicitHeight: 26
+                                radius: 13
+                                color: bar.isBtActive ? "#89b4fa" : "#313244"
+
+                                Rectangle {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: bar.isBtActive ? parent.width - width - 3 : 3
+                                    implicitWidth: 20
+                                    implicitHeight: 20
+                                    radius: 10
+                                    color: bar.isBtActive ? "#11111b" : "#a6adc8"
+                                    Behavior on x { NumberAnimation { duration: 150 } }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (bar.isBtActive) {
+                                            actionRunner.exec(["bluetoothctl", "power", "off"]);
+                                            bar.isBtActive = false;
+                                        } else {
+                                            actionRunner.exec(["bluetoothctl", "power", "on"]);
+                                            bar.isBtActive = true;
+                                            scanBt();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Connected Device Hero Card
+                    Rectangle {
+                        visible: btConnectedList.length > 0 && bar.isBtActive
+                        Layout.fillWidth: true
+                        implicitHeight: 62
+                        radius: 16
+                        color: "#313244"
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 14
+                            anchors.rightMargin: 14
+
+                            Text {
+                                text: "󰥰"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 20
+                                color: "#89b4fa"
+                            }
+
+                            ColumnLayout {
+                                spacing: 2
+                                Layout.leftMargin: 6
+
+                                Text {
+                                    text: btConnectedList.length > 0 ? btConnectedList[0].name : ""
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                    elide: Text.ElideRight
+                                    Layout.maximumWidth: 160
+                                }
+
+                                Text {
+                                    text: "Connected"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 11
+                                    color: "#a6e3a1"
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Rectangle {
+                                implicitHeight: 28
+                                implicitWidth: 80
+                                radius: 14
+                                color: disconnBtMouse.containsMouse ? "#f38ba8" : "#45475a"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "Disconnect"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    color: disconnBtMouse.containsMouse ? "#11111b" : "#cdd6f4"
+                                }
+
+                                MouseArea {
+                                    id: disconnBtMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (btConnectedList.length > 0) {
+                                            actionRunner.exec(["bluetoothctl", "disconnect", btConnectedList[0].mac]);
+                                            scanBt();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Paired Devices Title
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+
+                        Text {
+                            text: "Paired devices"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 12
+                            font.bold: true
+                            color: "#bac2de"
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Rectangle {
+                            implicitWidth: 26
+                            implicitHeight: 26
+                            radius: 13
+                            color: scanBtMouse.containsMouse ? "#45475a" : "transparent"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰑐"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: "#89b4fa"
+                            }
+
+                            MouseArea {
+                                id: scanBtMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: scanBt()
+                            }
+                        }
+                    }
+
+                    // Paired Devices List
+                    ListView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        spacing: 6
+                        model: btPairedList
+
+                        delegate: Rectangle {
+                            required property var modelData
+                            width: ListView.view.width
+                            implicitHeight: 44
+                            radius: 12
+                            color: btItemMouse.containsMouse ? "#313244" : "#1e1e2e"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+
+                                Text {
+                                    text: modelData.connected ? "󰥰" : "󰂯"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 15
+                                    color: modelData.connected ? "#89b4fa" : "#a6adc8"
+                                }
+
+                                ColumnLayout {
+                                    spacing: 1
+                                    Layout.leftMargin: 4
+
+                                    Text {
+                                        text: modelData.name
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 12
+                                        color: "#cdd6f4"
+                                        elide: Text.ElideRight
+                                        Layout.maximumWidth: 170
+                                    }
+
+                                    Text {
+                                        text: modelData.mac
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 10
+                                        color: "#6c7086"
+                                    }
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Rectangle {
+                                    implicitHeight: 24
+                                    implicitWidth: modelData.connected ? 72 : 62
+                                    radius: 12
+                                    color: btItemBtnMouse.containsMouse ? (modelData.connected ? "#f38ba8" : "#89b4fa") : "#45475a"
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.connected ? "Disconnect" : "Connect"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        color: btItemBtnMouse.containsMouse ? "#11111b" : "#cdd6f4"
+                                    }
+
+                                    MouseArea {
+                                        id: btItemBtnMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            actionRunner.exec(["bluetoothctl", modelData.connected ? "disconnect" : "connect", modelData.mac]);
+                                            scanBt();
+                                        }
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: btItemMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    actionRunner.exec(["bluetoothctl", modelData.connected ? "disconnect" : "connect", modelData.mac]);
+                                    scanBt();
+                                }
                             }
                         }
                     }
