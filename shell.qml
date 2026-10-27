@@ -272,6 +272,7 @@ ShellRoot {
         implicitHeight: barHeight
         exclusiveZone: barTopMargin + barHeight + barBottomGap
         color: "transparent"
+        surfaceFormat.opaque: false
 
         function switchWorkspace(wsNum) {
             if (Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.id === wsNum) {
@@ -307,14 +308,12 @@ ShellRoot {
             scanBt();
         }
 
-        // Floating rounded container
+        // Floating rounded container (borderless clean pill)
         Rectangle {
             id: barBackground
             anchors.fill: parent
             radius: barRadius
             color: surfaceColor
-            border.color: "#313244"
-            border.width: 1
 
             RowLayout {
                 anchors.fill: parent
@@ -405,8 +404,6 @@ ShellRoot {
                     implicitWidth: Math.min(windowTitleText.implicitWidth + 24, 460)
                     radius: 14
                     color: surfaceElevated
-                    border.color: "#313244"
-                    border.width: 1
                     visible: showWindowTitle && (Hyprland.activeToplevel && Hyprland.activeToplevel.title && Hyprland.activeToplevel.title.trim() !== "")
 
                     Text {
@@ -428,7 +425,7 @@ ShellRoot {
                     Layout.fillWidth: true
                 }
 
-                // ==================== RIGHT: WiFi, BT, Battery, Time, Settings ====================
+                // ==================== RIGHT: WiFi, BT, Battery, Time ====================
                 RowLayout {
                     spacing: 8
                     Layout.alignment: Qt.AlignVCenter
@@ -440,8 +437,6 @@ ShellRoot {
                         implicitWidth: wifiRow.implicitWidth + 16
                         radius: 14
                         color: (activePopup === "wifi") ? "#45475a" : (wifiMouse.containsMouse ? "#313244" : surfaceElevated)
-                        border.color: (activePopup === "wifi") ? accentColor : "#313244"
-                        border.width: 1
 
                         RowLayout {
                             id: wifiRow
@@ -481,8 +476,6 @@ ShellRoot {
                         implicitWidth: btRow.implicitWidth + 16
                         radius: 14
                         color: (activePopup === "bluetooth") ? "#45475a" : (btMouse.containsMouse ? "#313244" : surfaceElevated)
-                        border.color: (activePopup === "bluetooth") ? accentColor : "#313244"
-                        border.width: 1
 
                         RowLayout {
                             id: btRow
@@ -521,8 +514,6 @@ ShellRoot {
                         implicitWidth: batRow.implicitWidth + 16
                         radius: 14
                         color: (activePopup === "overview") ? "#45475a" : (batMouse.containsMouse ? "#313244" : surfaceElevated)
-                        border.color: (activePopup === "overview") ? accentColor : "#313244"
-                        border.width: 1
 
                         RowLayout {
                             id: batRow
@@ -573,8 +564,6 @@ ShellRoot {
                         implicitWidth: timeRow.implicitWidth + 18
                         radius: 14
                         color: (activePopup === "overview") ? accentColor : (timeMouse.containsMouse ? "#45475a" : "#313244")
-                        border.color: (activePopup === "overview") ? accentColor : "#45475a"
-                        border.width: 1
 
                         RowLayout {
                             id: timeRow
@@ -610,33 +599,6 @@ ShellRoot {
                             onClicked: togglePopup("overview")
                         }
                     }
-
-                    // DMS Settings Button
-                    Rectangle {
-                        id: settingsBtn
-                        implicitHeight: 28
-                        implicitWidth: 28
-                        radius: 14
-                        color: (activePopup === "settings") ? accentColor : (settingsBarMouse.containsMouse ? "#45475a" : "#313244")
-                        border.color: (activePopup === "settings") ? accentColor : "#45475a"
-                        border.width: 1
-
-                        Text {
-                            anchors.centerIn: parent
-                            text: "󰒓"
-                            font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 13
-                            color: (activePopup === "settings") ? "#11111b" : "#cdd6f4"
-                        }
-
-                        MouseArea {
-                            id: settingsBarMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: togglePopup("settings")
-                        }
-                    }
                 }
             }
         }
@@ -658,6 +620,7 @@ ShellRoot {
         implicitWidth: 380
         implicitHeight: 520
         color: "transparent"
+        surfaceFormat.opaque: false
         WlrLayershell.layer: WlrLayer.Overlay
         visible: activePopup !== ""
 
@@ -954,12 +917,12 @@ ShellRoot {
                             }
                         }
 
-                        // 4. Night Light Tile
+                        // 4. DMS Settings Tile
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: 60
                             radius: 18
-                            color: "#25273a"
+                            color: activePopup === "settings" ? accentColor : "#25273a"
 
                             RowLayout {
                                 anchors.fill: parent
@@ -971,32 +934,46 @@ ShellRoot {
                                     implicitWidth: 36
                                     implicitHeight: 36
                                     radius: 18
-                                    color: "#313244"
+                                    color: activePopup === "settings" ? "#11111b" : "#313244"
                                     Text {
                                         anchors.centerIn: parent
-                                        text: "󰖔"
+                                        text: "󰒓"
                                         font.family: "JetBrainsMonoNL Nerd Font Mono"
                                         font.pixelSize: 16
-                                        color: "#f9e2af"
+                                        color: activePopup === "settings" ? accentColor : "#f9e2af"
                                     }
                                 }
 
                                 ColumnLayout {
                                     spacing: 1
+                                    Layout.fillWidth: true
                                     Text {
-                                        text: "Dark Mode"
+                                        text: "Settings"
                                         font.family: "JetBrainsMonoNL Nerd Font Mono"
                                         font.pixelSize: 13
                                         font.bold: true
-                                        color: "#cdd6f4"
+                                        color: activePopup === "settings" ? "#11111b" : "#cdd6f4"
                                     }
                                     Text {
-                                        text: "Always on"
+                                        text: "DMS Controls"
                                         font.family: "JetBrainsMonoNL Nerd Font Mono"
                                         font.pixelSize: 11
-                                        color: "#a6adc8"
+                                        color: activePopup === "settings" ? "#313244" : "#a6adc8"
                                     }
                                 }
+
+                                Text {
+                                    text: "󰅂"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 14
+                                    color: activePopup === "settings" ? "#11111b" : "#6c7086"
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: togglePopup("settings")
                             }
                         }
                     }
