@@ -55,7 +55,21 @@ ShellRoot {
             right: true
         }
         implicitHeight: 38
+        exclusiveZone: 38
         color: "#181825"
+
+        // Process runner for dispatching commands and launchers
+        Process {
+            id: cmdRunner
+        }
+
+        function switchWorkspace(wsNum) {
+            // Dispatch using Hyprland Lua syntax required by this system's Hyprland setup
+            cmdRunner.exec(["hyprctl", "dispatch", "hl.dsp.focus({ workspace = " + wsNum + " })"]);
+            try {
+                Hyprland.dispatch("hl.dsp.focus({ workspace = " + wsNum + " })");
+            } catch (e) {}
+        }
 
         // State properties
         property int batteryLevel: 100
@@ -113,7 +127,7 @@ ShellRoot {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            Hyprland.dispatch("exec fuzzel");
+                            cmdRunner.exec(["fuzzel"]);
                         }
                     }
                 }
@@ -152,7 +166,7 @@ ShellRoot {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    Hyprland.dispatch("workspace " + wsButton.modelData);
+                                    bar.switchWorkspace(wsButton.modelData);
                                 }
                             }
                         }
