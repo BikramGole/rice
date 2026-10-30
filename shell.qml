@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Bluetooth
 import Quickshell.Networking
 import Quickshell.Wayland
+import Quickshell.Widgets
 import QtQuick
 import QtQuick.Layouts
 
@@ -38,6 +39,16 @@ ShellRoot {
     // Dynamic Workspaces List & Focused Workspace
     property var activeWorkspacesList: [1]
     property int focusedWorkspaceId: 1
+
+    // Custom Launcher & Clipboard Manager Palette State
+    property bool isPaletteOpen: false
+    property string paletteTab: "apps" // "apps" or "clipboard"
+    property string paletteSearch: ""
+    property int paletteSelectedIndex: 0
+    property var allAppsList: []
+    property var filteredAppsList: []
+    property var allClipsList: []
+    property var filteredClipsList: []
 
     Process {
         id: wsQueryProc
@@ -267,6 +278,7 @@ ShellRoot {
         if (activePopup === tab) {
             activePopup = "";
         } else {
+            isPaletteOpen = false;
             activePopup = tab;
             if (tab === "wifi") {
                 scanWifi(false);
@@ -300,6 +312,186 @@ ShellRoot {
         isAudioMuted = !isAudioMuted;
     }
 
+    // App Scanner Process for Custom Launcher
+    Process {
+        id: appScannerProc
+        command: ["python3", "-c", '
+import os, glob, json
+
+dirs = ["/usr/share/applications", os.path.expanduser("~/.local/share/applications")]
+apps = []
+seen = set()
+
+icon_cache = {}
+for p in glob.glob("/usr/share/icons/**/*.png", recursive=True) + glob.glob("/usr/share/icons/**/*.svg", recursive=True) + glob.glob("/usr/share/pixmaps/*"):
+    base = os.path.splitext(os.path.basename(p))[0]
+    if base not in icon_cache or p.endswith(".png"):
+        icon_cache[base] = p
+
+for d in dirs:
+    if not os.path.isdir(d): continue
+    for path in glob.glob(os.path.join(d, "**/*.desktop"), recursive=True):
+        try:
+            name, exec_cmd, icon, nodisplay, comment = "", "", "", False, ""
+            with open(path, "r", errors="ignore") as f:
+                in_main = False
+                for line in f:
+                    line = line.strip()
+                    if line == "[Desktop Entry]":
+                        in_main = True
+                        continue
+                    elif line.startswith("[") and in_main:
+                        break
+                    if in_main:
+                        if line.startswith("Name=") and not name:
+                            name = line[5:]
+                        elif line.startswith("Exec=") and not exec_cmd:
+                            exec_cmd = line[5:]
+                        elif line.startswith("Icon=") and not icon:
+                            icon = line[5:]
+                        elif line.startswith("Comment=") and not comment:
+                            comment = line[8:]
+                        elif line.startswith("NoDisplay=true"):
+                            nodisplay = True
+            if name and exec_cmd and not nodisplay and name not in seen:
+                clean_exec = " ".join([p for p in exec_cmd.split() if not p.startswith("%")])
+                seen.add(name)
+                icon_path = ""
+                if icon:
+                    if os.path.isabs(icon) and os.path.exists(icon):
+                        icon_path = "file://" + icon
+                    elif icon in icon_cache:
+                        icon_path = "file://" + icon_cache[icon]
+                apps.append({"name": name, "exec": clean_exec, "icon": icon, "icon_path": icon_path, "comment": comment})
+        except Exception:
+            pass
+apps.sort(key=lambda x: x["name"].lower())
+print(json.dumps(apps))
+']
+        stdout: StdioCollector {
+            onTextChanged: {
+                if (!text) return;
+                try {
+                    allAppsList = JSON.parse(text);
+                    filterApps();
+                } catch(e) {}
+            }
+        }
+    }
+
+    // Clipboard History Scanner Process
+    Process {
+        id: clipScannerProc
+        command: ["sh", "-c", "cliphist list | head -n 100"]
+        stdout: StdioCollector {
+            onTextChanged: {
+                if (!text) return;
+                let lines = text.trim().split("\n");
+                let items = [];
+                for (let l of lines) {
+                    if (!l) continue;
+                    let tabIdx = l.indexOf("\t");
+                    if (tabIdx !== -1) {
+                        let id = l.substring(0, tabIdx);
+                        let val = l.substring(tabIdx + 1);
+                        items.push({ id: id, text: val });
+                    }
+                }
+                allClipsList = items;
+                filterClips();
+            }
+        }
+    }
+
+    function filterApps() {
+        let q = paletteSearch.trim().toLowerCase();
+        if (!q) {
+            filteredAppsList = allAppsList;
+        } else {
+            filteredAppsList = allAppsList.filter(a =>
+                a.name.toLowerCase().includes(q) ||
+                (a.comment && a.comment.toLowerCase().includes(q)) ||
+                (a.exec && a.exec.toLowerCase().includes(q))
+            );
+        }
+        paletteSelectedIndex = 0;
+    }
+
+    function filterClips() {
+        let q = paletteSearch.trim().toLowerCase();
+        if (!q) {
+            filteredClipsList = allClipsList;
+        } else {
+            filteredClipsList = allClipsList.filter(c => c.text.toLowerCase().includes(q));
+        }
+        paletteSelectedIndex = 0;
+    }
+
+    function openLauncher() {
+        activePopup = "";
+        paletteTab = "apps";
+        paletteSearch = "";
+        paletteSelectedIndex = 0;
+        appScannerProc.running = true;
+        isPaletteOpen = true;
+    }
+
+    function openClipboard() {
+        activePopup = "";
+        paletteTab = "clipboard";
+        paletteSearch = "";
+        paletteSelectedIndex = 0;
+        clipScannerProc.running = true;
+        isPaletteOpen = true;
+    }
+
+    function toggleLauncher() {
+        if (isPaletteOpen && paletteTab === "apps") {
+            isPaletteOpen = false;
+        } else {
+            openLauncher();
+        }
+    }
+
+    function toggleClipboard() {
+        if (isPaletteOpen && paletteTab === "clipboard") {
+            isPaletteOpen = false;
+        } else {
+            openClipboard();
+        }
+    }
+
+    function launchCurrentPaletteItem() {
+        if (paletteTab === "apps") {
+            if (filteredAppsList.length > 0 && paletteSelectedIndex >= 0 && paletteSelectedIndex < filteredAppsList.length) {
+                let app = filteredAppsList[paletteSelectedIndex];
+                actionRunner.exec(["sh", "-c", app.exec + " &"]);
+                isPaletteOpen = false;
+            }
+        } else {
+            if (filteredClipsList.length > 0 && paletteSelectedIndex >= 0 && paletteSelectedIndex < filteredClipsList.length) {
+                let clip = filteredClipsList[paletteSelectedIndex];
+                actionRunner.exec(["sh", "-c", "printf '%s\\t' '" + clip.id + "' | cliphist decode | wl-copy"]);
+                isPaletteOpen = false;
+            }
+        }
+    }
+
+    // IPC Handlers for External Binds (Hyprland / Scripts)
+    IpcHandler {
+        target: "launcher"
+        function toggle() { toggleLauncher(); }
+        function open() { openLauncher(); }
+        function close() { isPaletteOpen = false; }
+    }
+
+    IpcHandler {
+        target: "clipboard"
+        function toggle() { toggleClipboard(); }
+        function open() { openClipboard(); }
+        function close() { isPaletteOpen = false; }
+    }
+
     // =========================================================================
     // TOP BAR WINDOW
     // =========================================================================
@@ -326,7 +518,7 @@ ShellRoot {
         }
 
         function launchMenu() {
-            Hyprland.dispatch("hl.dsp.exec_cmd(\"fuzzel\")");
+            toggleLauncher();
         }
 
         // State properties
@@ -351,6 +543,8 @@ ShellRoot {
             scanWifi(false);
             scanBt();
             wsQueryProc.running = true;
+            appScannerProc.running = true;
+            clipScannerProc.running = true;
         }
 
         // Clean edge-to-edge container
@@ -380,9 +574,9 @@ ShellRoot {
 
                         Text {
                             anchors.centerIn: parent
-                            text: "󰀻"
+                            text: ""
                             font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 13
+                            font.pixelSize: 14
                             color: launcherMouse.containsMouse ? "#cdd6f4" : accentColor
                         }
 
@@ -391,7 +585,7 @@ ShellRoot {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: bar.launchMenu()
+                            onClicked: toggleLauncher()
                         }
                     }
 
@@ -2490,6 +2684,415 @@ ShellRoot {
                         }
 
                         Item { Layout.fillHeight: true }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // CUSTOM APP LAUNCHER & CLIPBOARD MANAGER PALETTE
+    // =========================================================================
+    PanelWindow {
+        id: palettePopup
+        anchors {
+            top: true
+        }
+        margins {
+            top: barHeight + 4
+        }
+        implicitWidth: 540
+        implicitHeight: 480
+        color: surfaceColor
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.keyboardFocus: isPaletteOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        visible: isPaletteOpen
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 18
+            color: surfaceColor
+            border.color: "#313244"
+            border.width: 1
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 14
+                spacing: 10
+
+                // Header: Mode Switcher & Actions
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    // Apps Tab
+                    Rectangle {
+                        implicitHeight: 28
+                        implicitWidth: appTabRow.implicitWidth + 18
+                        radius: 14
+                        color: (paletteTab === "apps") ? accentColor : (appTabMouse.containsMouse ? "#45475a" : surfaceElevated)
+
+                        RowLayout {
+                            id: appTabRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Text {
+                                text: ""
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: (paletteTab === "apps") ? "#11111b" : "#cdd6f4"
+                            }
+                            Text {
+                                text: "Apps" + (allAppsList.length > 0 ? " (" + filteredAppsList.length + ")" : "")
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                font.bold: true
+                                color: (paletteTab === "apps") ? "#11111b" : "#cdd6f4"
+                            }
+                        }
+                        MouseArea {
+                            id: appTabMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                paletteTab = "apps";
+                                paletteSearch = "";
+                                filterApps();
+                                searchBoxInput.forceActiveFocus();
+                            }
+                        }
+                    }
+
+                    // Clipboard Tab
+                    Rectangle {
+                        implicitHeight: 28
+                        implicitWidth: clipTabRow.implicitWidth + 18
+                        radius: 14
+                        color: (paletteTab === "clipboard") ? accentColor : (clipTabMouse.containsMouse ? "#45475a" : surfaceElevated)
+
+                        RowLayout {
+                            id: clipTabRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Text {
+                                text: "󰅍"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: (paletteTab === "clipboard") ? "#11111b" : "#cdd6f4"
+                            }
+                            Text {
+                                text: "Clipboard" + (allClipsList.length > 0 ? " (" + filteredClipsList.length + ")" : "")
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                font.bold: true
+                                color: (paletteTab === "clipboard") ? "#11111b" : "#cdd6f4"
+                            }
+                        }
+                        MouseArea {
+                            id: clipTabMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                paletteTab = "clipboard";
+                                paletteSearch = "";
+                                clipScannerProc.running = true;
+                                searchBoxInput.forceActiveFocus();
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    // Wipe Clipboard History Button
+                    Rectangle {
+                        visible: paletteTab === "clipboard" && allClipsList.length > 0
+                        implicitHeight: 26
+                        implicitWidth: wipeBtnRow.implicitWidth + 14
+                        radius: 13
+                        color: wipeBtnMouse.containsMouse ? "#45475a" : surfaceElevated
+
+                        RowLayout {
+                            id: wipeBtnRow
+                            anchors.centerIn: parent
+                            spacing: 5
+                            Text {
+                                text: "󰃢"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 12
+                                color: "#f38ba8"
+                            }
+                            Text {
+                                text: "Wipe"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                color: "#f38ba8"
+                            }
+                        }
+                        MouseArea {
+                            id: wipeBtnMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                actionRunner.exec(["cliphist", "wipe"]);
+                                allClipsList = [];
+                                filteredClipsList = [];
+                            }
+                        }
+                    }
+
+                    // Close Button
+                    Rectangle {
+                        implicitHeight: 26
+                        implicitWidth: 26
+                        radius: 13
+                        color: closePaletteMouse.containsMouse ? "#45475a" : surfaceElevated
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "󰅖"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 12
+                            color: "#a6adc8"
+                        }
+                        MouseArea {
+                            id: closePaletteMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: isPaletteOpen = false
+                        }
+                    }
+                }
+
+                // Search Bar Input Field
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 38
+                    radius: 12
+                    color: surfaceElevated
+                    border.color: searchBoxInput.activeFocus ? accentColor : "#313244"
+                    border.width: 1
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 10
+                        spacing: 8
+
+                        Text {
+                            text: "󰍉"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 14
+                            color: accentColor
+                        }
+
+                        TextInput {
+                            id: searchBoxInput
+                            Layout.fillWidth: true
+                            color: "#cdd6f4"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 12
+                            focus: isPaletteOpen
+                            selectByMouse: true
+                            clip: true
+
+                            Text {
+                                anchors.fill: parent
+                                text: paletteTab === "apps" ? "Type to search applications..." : "Type to search clipboard history..."
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 12
+                                color: "#6c7086"
+                                visible: !searchBoxInput.text && !searchBoxInput.activeFocus
+                            }
+
+                            onTextChanged: {
+                                paletteSearch = text;
+                                if (paletteTab === "apps") {
+                                    filterApps();
+                                } else {
+                                    filterClips();
+                                }
+                            }
+
+                            Keys.onDownPressed: {
+                                let maxIdx = (paletteTab === "apps" ? filteredAppsList.length : filteredClipsList.length) - 1;
+                                if (paletteSelectedIndex < maxIdx) {
+                                    paletteSelectedIndex++;
+                                    paletteListView.positionViewAtIndex(paletteSelectedIndex, ListView.Contain);
+                                }
+                            }
+
+                            Keys.onUpPressed: {
+                                if (paletteSelectedIndex > 0) {
+                                    paletteSelectedIndex--;
+                                    paletteListView.positionViewAtIndex(paletteSelectedIndex, ListView.Contain);
+                                }
+                            }
+
+                            Keys.onReturnPressed: launchCurrentPaletteItem()
+                            Keys.onEnterPressed: launchCurrentPaletteItem()
+                            Keys.onEscapePressed: isPaletteOpen = false
+
+                            Keys.onTabPressed: (event) => {
+                                event.accepted = true;
+                                if (paletteTab === "apps") {
+                                    openClipboard();
+                                } else {
+                                    openLauncher();
+                                }
+                            }
+                        }
+
+                        // Clear input icon
+                        Text {
+                            visible: searchBoxInput.text.length > 0
+                            text: "󰅖"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 13
+                            color: "#a6adc8"
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: searchBoxInput.text = ""
+                            }
+                        }
+                    }
+                }
+
+                // Results List
+                ListView {
+                    id: paletteListView
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    spacing: 4
+
+                    model: paletteTab === "apps" ? filteredAppsList : filteredClipsList
+
+                    delegate: Rectangle {
+                        id: paletteItemCard
+                        required property var modelData
+                        required property int index
+
+                        property bool isSelected: paletteSelectedIndex === index
+
+                        width: paletteListView.width
+                        implicitHeight: 44
+                        radius: 10
+                        color: isSelected ? "#313244" : (itemCardMouse.containsMouse ? "#25273a" : "transparent")
+                        border.color: isSelected ? accentColor : "transparent"
+                        border.width: 1
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 10
+
+                            // Icon Container
+                            Item {
+                                implicitWidth: 26
+                                implicitHeight: 26
+
+                                Image {
+                                    id: appIconImg
+                                    visible: paletteTab === "apps" && !!modelData.icon_path && status === Image.Ready
+                                    anchors.centerIn: parent
+                                    width: 24
+                                    height: 24
+                                    source: (paletteTab === "apps" && modelData.icon_path) ? modelData.icon_path : ""
+                                    asynchronous: true
+                                    mipmap: true
+                                }
+
+                                Text {
+                                    visible: paletteTab === "apps" && (!modelData.icon_path || appIconImg.status !== Image.Ready)
+                                    anchors.centerIn: parent
+                                    text: "󰀻"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 16
+                                    color: paletteItemCard.isSelected ? accentColor : "#a6adc8"
+                                }
+
+                                Text {
+                                    visible: paletteTab === "clipboard"
+                                    anchors.centerIn: parent
+                                    text: "󰅍"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 15
+                                    color: paletteItemCard.isSelected ? accentColor : "#a6adc8"
+                                }
+                            }
+
+                            // Text Column
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: paletteTab === "apps" ? modelData.name : modelData.text.replace(/[\r\n]+/g, " ")
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: paletteItemCard.isSelected ? "#cdd6f4" : "#a6adc8"
+                                    elide: Text.ElideRight
+                                }
+
+                                Text {
+                                    visible: paletteTab === "apps" && !!modelData.comment
+                                    Layout.fillWidth: true
+                                    text: modelData.comment || ""
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 10
+                                    color: "#6c7086"
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            // Action badge / delete button
+                            Rectangle {
+                                visible: paletteTab === "clipboard" && (paletteItemCard.isSelected || itemCardMouse.containsMouse)
+                                implicitHeight: 22
+                                implicitWidth: 22
+                                radius: 11
+                                color: delCardMouse.containsMouse ? "#f38ba8" : "#45475a"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰆴"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 11
+                                    color: delCardMouse.containsMouse ? "#11111b" : "#f38ba8"
+                                }
+                                MouseArea {
+                                    id: delCardMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        actionRunner.exec(["sh", "-c", "printf '%s\\t' '" + modelData.id + "' | cliphist delete"]);
+                                        allClipsList = allClipsList.filter(c => c.id !== modelData.id);
+                                        filterClips();
+                                    }
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            id: itemCardMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                paletteSelectedIndex = index;
+                                launchCurrentPaletteItem();
+                            }
+                        }
                     }
                 }
             }
