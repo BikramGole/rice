@@ -2706,6 +2706,8 @@ print(json.dumps(apps))
         color: surfaceColor
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: isPaletteOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+        WlrLayershell.aboveWindows: true
+        WlrLayershell.namespace: "qs-palette"
         visible: isPaletteOpen
 
         Rectangle {
