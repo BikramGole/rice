@@ -18,10 +18,10 @@ ShellRoot {
     property string accentColor: "#89b4fa"      // Material 3 Accent
     property string surfaceColor: "#181825"     // Surface background
     property string surfaceElevated: "#25273a"  // Elevated cards
-    property int barTopMargin: 6                // Floating top margin
+    property int barTopMargin: 0                // Floating top margin
     property int barSideMargin: 12              // Floating side margins
     property int barHeight: 30                  // Bar height
-    property int barRadius: 15                  // Bar pill roundness
+    property int barRadius: 15                  // Bar pill roundness (height/2 = fully circular ends)
     property int barBottomGap: 4                // Gap below bar to tiled windows
     property bool showWindowTitle: true         // Toggle window title
     property string settingsTab: "theme"        // "theme", "bar", "system"
@@ -928,11 +928,9 @@ print(json.dumps(out))
             right: barSideMargin
         }
         implicitHeight: barHeight
-        exclusiveZone: barHeight + barTopMargin
+        // Compositor reserves exclusiveZone + top margin; bar bottom edge = barTopMargin + barHeight
+        exclusiveZone: barHeight
         color: "transparent"
-        surfaceFormat {
-            opaque: false
-        }
 
         function switchWorkspace(wsNum) {
             focusedWorkspaceId = wsNum;
@@ -1001,7 +999,7 @@ print(json.dumps(out))
                             anchors.centerIn: parent
                             text: ""
                             font.family: "JetBrainsMonoNL Nerd Font Mono"
-                            font.pixelSize: 14
+                            font.pixelSize: 17
                             color: launcherMouse.containsMouse ? "#cdd6f4" : accentColor
                         }
 
@@ -1328,7 +1326,7 @@ print(json.dumps(out))
     HyprlandFocusGrab {
         id: popupFocusGrab
         active: activePopup !== "" || isPaletteOpen
-        windows: [quickSettingsPopup, mediaPopup, palettePopup]
+        windows: [bar, quickSettingsPopup, mediaPopup, palettePopup]
         onCleared: {
             activePopup = "";
             isPaletteOpen = false;
@@ -1345,24 +1343,23 @@ print(json.dumps(out))
             right: true
         }
         margins {
-            top: barHeight + barTopMargin + 4
-            right: 8
+            top: barHeight + barTopMargin
+            right: barSideMargin
         }
         implicitWidth: 380
-        implicitHeight: 520
+        // Overview (status) view fits its content; detailed views keep the taller fixed height
+        implicitHeight: (activePopup === "overview" || activePopup === "") ? overviewView.implicitHeight + 36 : 520
         exclusionMode: ExclusionMode.Ignore
         color: "transparent"
-        surfaceFormat {
-            opaque: false
-        }
         WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.aboveWindows: true
         WlrLayershell.namespace: "qs-quicksettings"
         visible: activePopup !== ""
 
         // Main Material You Surface Card
-        Rectangle {
+        ClippingRectangle {
             anchors.fill: parent
-            radius: 28
+            radius: 26
             color: surfaceColor
             border.color: "#313244"
             border.width: 1
@@ -1376,6 +1373,7 @@ print(json.dumps(out))
                 // VIEW 1: MAIN ANDROID QUICK SETTINGS OVERVIEW
                 // =============================================================
                 ColumnLayout {
+                    id: overviewView
                     visible: activePopup === "overview"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -3023,9 +3021,9 @@ print(json.dumps(out))
                                     spacing: 8
                                     Repeater {
                                         model: [
-                                            { label: "Rounded (14px)", val: 14 },
-                                            { label: "Pill (20px)", val: 20 },
-                                            { label: "Full Capsule (26px)", val: 26 }
+                                            { label: "Soft (8px)", val: 8 },
+                                            { label: "Rounded (12px)", val: 12 },
+                                            { label: "Full Capsule (15px)", val: 15 }
                                         ]
                                         Rectangle {
                                             id: radiusBtn
@@ -3420,15 +3418,12 @@ print(json.dumps(out))
             top: true
         }
         margins {
-            top: barHeight + barTopMargin + 4
+            top: barHeight + barTopMargin
         }
         implicitWidth: 460
         implicitHeight: 560
         exclusionMode: ExclusionMode.Ignore
         color: "transparent"
-        surfaceFormat {
-            opaque: false
-        }
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.aboveWindows: true
         WlrLayershell.namespace: "qs-media"
@@ -3436,7 +3431,7 @@ print(json.dumps(out))
 
         property var player: currentMprisPlayer()
 
-        Rectangle {
+        ClippingRectangle {
             anchors.fill: parent
             radius: 18
             color: surfaceColor
@@ -4062,9 +4057,6 @@ print(json.dumps(out))
         implicitHeight: 72
         exclusionMode: ExclusionMode.Ignore
         color: "transparent"
-        surfaceFormat {
-            opaque: false
-        }
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.aboveWindows: true
         WlrLayershell.namespace: "qs-notifications"
@@ -4229,22 +4221,19 @@ print(json.dumps(out))
             top: true
         }
         margins {
-            top: barHeight + barTopMargin + 4
+            top: barHeight + barTopMargin
         }
         implicitWidth: 540
         implicitHeight: 480
         exclusionMode: ExclusionMode.Ignore
         color: "transparent"
-        surfaceFormat {
-            opaque: false
-        }
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: isPaletteOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
         WlrLayershell.aboveWindows: true
         WlrLayershell.namespace: "qs-palette"
         visible: isPaletteOpen
 
-        Rectangle {
+        ClippingRectangle {
             anchors.fill: parent
             radius: 18
             color: surfaceColor
@@ -4274,7 +4263,7 @@ print(json.dumps(out))
                             Text {
                                 text: ""
                                 font.family: "JetBrainsMonoNL Nerd Font Mono"
-                                font.pixelSize: 13
+                                font.pixelSize: 17
                                 color: (paletteTab === "apps") ? "#11111b" : "#cdd6f4"
                             }
                             Text {
