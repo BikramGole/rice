@@ -5,6 +5,8 @@ import Quickshell.Bluetooth
 import Quickshell.Networking
 import Quickshell.Wayland
 import Quickshell.Widgets
+import Quickshell.Services.Mpris
+import Quickshell.Services.Notifications
 import QtQuick
 import QtQuick.Layouts
 
@@ -47,8 +49,28 @@ ShellRoot {
     property int paletteSelectedIndex: 0
     property var allAppsList: []
     property var filteredAppsList: []
+    property var appUsage: ({})
+    property var allEmojiList: []
+    property var filteredEmojiList: []
+    property real timerEndEpoch: 0
+    property string timerLabel: ""
+    property var screenTimeData: ({})
+    property int stVersion: 0
+    property int stTickCount: 0
+    property int mprisIndex: 0
+    property string wallpaperPath: ""
+    property string wallpaperPrevPath: ""
+    property var wallpaperList: []
+    property string wallpaperDir: "/home/neo/Pictures/wallpapers"
     property var allClipsList: []
     property var filteredClipsList: []
+
+    Component.onCompleted: {
+        usageLoaderProc.running = true;
+        stLoaderProc.running = true;
+        wallpaperLoaderProc.running = true;
+        wallpaperScannerProc.running = true;
+    }
 
     Process {
         id: wsQueryProc
@@ -291,6 +313,8 @@ ShellRoot {
                 muteQueryProc.running = true;
             } else if (tab === "settings") {
                 // Opened DMS Settings Hub
+            } else if (tab === "media") {
+                // Media Controls & Screen Time Hub
             }
         }
     }
@@ -323,7 +347,7 @@ apps = []
 seen = set()
 
 icon_cache = {}
-for p in glob.glob("/usr/share/icons/**/*.png", recursive=True) + glob.glob("/usr/share/icons/**/*.svg", recursive=True) + glob.glob("/usr/share/pixmaps/*"):
+for p in glob.glob("/usr/share/icons/**/*.png", recursive=True) + glob.glob("/usr/share/icons/**/*.xpm", recursive=True) + glob.glob("/usr/share/pixmaps/*"):
     base = os.path.splitext(os.path.basename(p))[0]
     if base not in icon_cache or p.endswith(".png"):
         icon_cache[base] = p
@@ -358,7 +382,7 @@ for d in dirs:
                 seen.add(name)
                 icon_path = ""
                 if icon:
-                    if os.path.isabs(icon) and os.path.exists(icon):
+                    if os.path.isabs(icon) and os.path.exists(icon) and not icon.endswith((".svg", ".svgz")):
                         icon_path = "file://" + icon
                     elif icon in icon_cache:
                         icon_path = "file://" + icon_cache[icon]
@@ -377,6 +401,136 @@ print(json.dumps(apps))
                 } catch(e) {}
             }
         }
+    }
+
+    // App Usage Tracker (persists launch counts, sorts launcher by most used)
+    Process {
+        id: usageLoaderProc
+        command: ["sh", "-c", "cat \"$HOME/.cache/quickshell/app-usage.json\" 2>/dev/null || echo {}"]
+        stdout: StdioCollector {
+            onTextChanged: {
+                if (!text) return;
+                try {
+                    appUsage = JSON.parse(text);
+                } catch(e) {
+                    appUsage = ({});
+                }
+                filterApps();
+            }
+        }
+    }
+
+    Process {
+        id: usageWriterProc
+    }
+
+    // Screen Time Tracker (hyprtime-style, per-app seconds/day)
+    Process {
+        id: stLoaderProc
+        command: ["sh", "-c", "cat \"$HOME/.cache/quickshell/screentime.json\" 2>/dev/null || echo {}"]
+        stdout: StdioCollector {
+            onTextChanged: {
+                if (!text) return;
+                try {
+                    screenTimeData = JSON.parse(text);
+                } catch(e) {
+                    screenTimeData = ({});
+                }
+                stVersion++;
+            }
+        }
+    }
+
+    Process {
+        id: stWriterProc
+    }
+
+    // Wallpaper State
+    Process {
+        id: wallpaperLoaderProc
+        command: ["sh", "-c", "cat \"$HOME/.cache/quickshell/wallpaper-current\" 2>/dev/null"]
+        stdout: StdioCollector {
+            onTextChanged: {
+                let p = (text || "").trim();
+                if (p) wallpaperPath = p;
+            }
+        }
+    }
+
+    Process {
+        id: wallpaperScannerProc
+        command: ["sh", "-c", "ls -1 \"$HOME/Pictures/wallpapers\" 2>/dev/null | grep -Ei '\\.(jpg|jpeg|png|webp|gif|bmp)$'"]
+        stdout: StdioCollector {
+            onTextChanged: {
+                if (!text) return;
+                wallpaperList = text.trim().split("\n").filter(l => !!l);
+            }
+        }
+    }
+
+    Process {
+        id: wallpaperWriterProc
+    }
+
+    // Screen Time Ticker (runs always, 1s per focused app)
+    Timer {
+        id: stTicker
+        interval: 1000
+        repeat: true
+        running: true
+        onTriggered: trackScreenTick()
+    }
+
+    // Emoji Scanner (GitHub gemoji shortcode pack, cached; unicodedata fallback)
+    Process {
+        id: emojiScannerProc
+        command: ["python3", "-c", '
+import json, os, urllib.request, unicodedata
+path = os.path.expanduser("~/.cache/quickshell/emoji-gemoji.json")
+out = []
+try:
+    if not os.path.isfile(path) or os.path.getsize(path) < 1000:
+        urllib.request.urlretrieve("https://raw.githubusercontent.com/github/gemoji/master/db/emoji.json", path)
+    src = json.load(open(path))
+    for e in src:
+        ch = e.get("emoji", "")
+        al = e.get("aliases", []) or []
+        if not ch or not al:
+            continue
+        out.append({"char": ch, "name": al[0], "keywords": " ".join(al[1:] + (e.get("tags", []) or []))})
+except Exception:
+    out = []
+if not out:
+    for lo, hi in [(0x2600, 0x27BF), (0x1F000, 0x1FAFF)]:
+        for cp in range(lo, hi + 1):
+            c = chr(cp)
+            try:
+                name = unicodedata.name(c)
+            except ValueError:
+                continue
+            out.append({"char": c, "name": name.lower().replace(" ", "_"), "keywords": ""})
+print(json.dumps(out))
+']
+        stdout: StdioCollector {
+            onTextChanged: {
+                if (!text) return;
+                try {
+                    allEmojiList = JSON.parse(text);
+                } catch(e) {
+                    allEmojiList = [];
+                }
+                filterEmoji();
+            }
+        }
+    }
+
+    // Timer Ticker
+    Timer {
+        id: timerTicker
+        interval: 1000
+        repeat: true
+        running: false
+        onTriggered: updateTimerState()
     }
 
     // Clipboard History Scanner Process
@@ -405,14 +559,29 @@ print(json.dumps(apps))
 
     function filterApps() {
         let q = paletteSearch.trim().toLowerCase();
-        if (!q) {
-            filteredAppsList = allAppsList;
-        } else {
-            filteredAppsList = allAppsList.filter(a =>
+        let list = q
+            ? allAppsList.filter(a =>
                 a.name.toLowerCase().includes(q) ||
                 (a.comment && a.comment.toLowerCase().includes(q)) ||
                 (a.exec && a.exec.toLowerCase().includes(q))
-            );
+            )
+            : allAppsList;
+        filteredAppsList = list.slice().sort((a, b) => {
+            let ca = appUsage[a.name] || 0;
+            let cb = appUsage[b.name] || 0;
+            if (ca !== cb) return cb - ca;
+            return a.name.localeCompare(b.name);
+        });
+        let timerMs = q ? parseTimerQuery(q) : -1;
+        if (q === "timer" || q.startsWith("timer ")) {
+            let isDefault = timerMs < 0;
+            if (isDefault) timerMs = 600000;
+            filteredAppsList = [{
+                isTimer: true,
+                name: "Start timer",
+                comment: formatTimerDuration(timerMs) + (isDefault ? "  ·  custom: 'timer 1h30m', 'timer 90s'" : ""),
+                duration: timerMs
+            }].concat(filteredAppsList);
         }
         paletteSelectedIndex = 0;
     }
@@ -427,10 +596,181 @@ print(json.dumps(apps))
         paletteSelectedIndex = 0;
     }
 
+    function filterEmoji() {
+        let q = paletteSearch.trim().toLowerCase();
+        if (!q) {
+            filteredEmojiList = allEmojiList;
+        } else {
+            filteredEmojiList = allEmojiList.filter(e =>
+                e.name.toLowerCase().includes(q) ||
+                (e.keywords && e.keywords.toLowerCase().includes(q))
+            );
+        }
+        paletteSelectedIndex = 0;
+    }
+
+    // ===== Timer Logic =====
+    function parseTimerQuery(q) {
+        let m = q.trim().toLowerCase().match(/^timer\s+((?:\d+h)?(?:\d+m)?(?:\d+s)?|\d+)$/);
+        if (!m || !m[1]) return -1;
+        let s = m[1];
+        if (/^\d+$/.test(s)) {
+            let v = parseInt(s) * 1000;
+            return v > 0 ? v : -1;
+        }
+        let ms = 0;
+        let re = /(\d+)([hms])/g;
+        let part;
+        while ((part = re.exec(s)) !== null) {
+            ms += parseInt(part[1]) * (part[2] === "h" ? 3600000 : (part[2] === "m" ? 60000 : 1000));
+        }
+        return ms > 0 ? ms : -1;
+    }
+
+    function formatTimerDuration(ms) {
+        let h = Math.floor(ms / 3600000);
+        let m = Math.floor((ms % 3600000) / 60000);
+        let s = Math.floor((ms % 60000) / 1000);
+        let parts = [];
+        if (h) parts.push(h + "h");
+        if (m) parts.push(m + "m");
+        if (s || parts.length === 0) parts.push(s + "s");
+        return parts.join(" ");
+    }
+
+    function formatTimerRemaining(ms) {
+        let total = Math.max(0, Math.ceil(ms / 1000));
+        let h = Math.floor(total / 3600);
+        let m = Math.floor((total % 3600) / 60);
+        let s = total % 60;
+        let mm = (h > 0 || m >= 10) ? String(m).padStart(2, "0") : String(m);
+        let ss = String(s).padStart(2, "0");
+        return h > 0 ? h + ":" + mm + ":" + ss : mm + ":" + ss;
+    }
+
+    function startTimer(ms) {
+        if (ms <= 0) return;
+        timerEndEpoch = Date.now() + ms;
+        timerTicker.running = true;
+        updateTimerState();
+    }
+
+    function cancelTimer() {
+        timerEndEpoch = 0;
+        timerLabel = "";
+        timerTicker.running = false;
+    }
+
+    function updateTimerState() {
+        let remaining = timerEndEpoch - Date.now();
+        if (remaining <= 0) {
+            cancelTimer();
+            actionRunner.exec(["sh", "-c", "notify-send -u critical -a Timer 'Timer finished' \"Time's up!\" ; paplay /usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"]);
+        } else {
+            timerLabel = formatTimerRemaining(remaining);
+        }
+    }
+
+    // ===== Screen Time Tracker =====
+    function trackScreenTick() {
+        let cls = (Hyprland.activeToplevel && Hyprland.activeToplevel.class) ? Hyprland.activeToplevel.class.trim() : "";
+        if (!cls) return;
+        let today = Qt.formatDate(new Date(), "yyyy-MM-dd");
+        if (!screenTimeData[today]) screenTimeData[today] = ({});
+        screenTimeData[today][cls] = (screenTimeData[today][cls] || 0) + 1;
+        stTickCount++;
+        stVersion++;
+        if (stTickCount % 30 === 0) flushScreenTime();
+    }
+
+    function flushScreenTime() {
+        let keys = Object.keys(screenTimeData).sort();
+        while (keys.length > 14) {
+            delete screenTimeData[keys.shift()];
+        }
+        stWriterProc.command = ["python3", "-c", "import json,sys,os; d=os.path.expanduser('~/.cache/quickshell'); os.makedirs(d,exist_ok=True); json.dump(json.loads(sys.argv[1]),open(os.path.join(d,'screentime.json'),'w'))", JSON.stringify(screenTimeData)];
+        stWriterProc.running = true;
+    }
+
+    function stTodayList() {
+        let v = stVersion;
+        let today = Qt.formatDate(new Date(), "yyyy-MM-dd");
+        let day = screenTimeData[today] || ({});
+        let arr = [];
+        for (let k in day) arr.push({ name: k, secs: day[k] });
+        arr.sort((a, b) => b.secs - a.secs);
+        return arr.slice(0, 8);
+    }
+
+    function stTodayTotal() {
+        let v = stVersion;
+        let today = Qt.formatDate(new Date(), "yyyy-MM-dd");
+        let day = screenTimeData[today] || ({});
+        let total = 0;
+        for (let k in day) total += day[k];
+        return total;
+    }
+
+    function resetScreenTimeToday() {
+        let today = Qt.formatDate(new Date(), "yyyy-MM-dd");
+        delete screenTimeData[today];
+        stVersion++;
+        flushScreenTime();
+    }
+
+    // ===== Media / Time Formatting =====
+    function fmtMediaTime(secs) {
+        secs = Math.max(0, Math.floor(secs || 0));
+        let h = Math.floor(secs / 3600);
+        let m = Math.floor((secs % 3600) / 60);
+        let s = secs % 60;
+        let ss = String(s).padStart(2, "0");
+        return h > 0 ? h + ":" + String(m).padStart(2, "0") + ":" + ss : m + ":" + ss;
+    }
+
+    function fmtScreenTime(secs) {
+        secs = Math.floor(secs || 0);
+        let h = Math.floor(secs / 3600);
+        let m = Math.floor((secs % 3600) / 60);
+        if (h > 0) return h + "h " + m + "m";
+        if (m > 0) return m + "m";
+        return secs + "s";
+    }
+
+    function currentMprisPlayer() {
+        let v = mprisIndex;
+        if (!Mpris.players || Mpris.players.length === 0) return null;
+        return Mpris.players[Math.min(Math.max(0, mprisIndex), Mpris.players.length - 1)];
+    }
+
+    function seekTo(frac) {
+        let p = mediaPopup.player;
+        if (!p || !p.canSeek || !p.length) return;
+        p.position = Math.max(0, Math.min(p.length, frac * p.length));
+    }
+
+    // ===== Wallpaper =====
+    function setWallpaper(path) {
+        if (!path) return;
+        wallpaperPrevPath = wallpaperPath;
+        wallpaperPath = path;
+        wallpaperWriterProc.command = ["sh", "-c", "printf '%s' \"$1\" > \"$HOME/.cache/quickshell/wallpaper-current\"", "sh", path];
+        wallpaperWriterProc.running = true;
+    }
+
+    function setRandomWallpaper() {
+        if (wallpaperList.length === 0) return;
+        let next = wallpaperPath;
+        while (wallpaperList.length > 1 && next === wallpaperPath) {
+            next = wallpaperDir + "/" + wallpaperList[Math.floor(Math.random() * wallpaperList.length)];
+        }
+        setWallpaper(next);
+    }
+
     function openLauncher() {
         activePopup = "";
         paletteTab = "apps";
-        paletteSearch = "";
+        searchBoxInput.text = "";
         paletteSelectedIndex = 0;
         appScannerProc.running = true;
         isPaletteOpen = true;
@@ -439,9 +779,20 @@ print(json.dumps(apps))
     function openClipboard() {
         activePopup = "";
         paletteTab = "clipboard";
-        paletteSearch = "";
+        searchBoxInput.text = "";
         paletteSelectedIndex = 0;
         clipScannerProc.running = true;
+        isPaletteOpen = true;
+    }
+
+    function openEmoji() {
+        activePopup = "";
+        paletteTab = "emoji";
+        searchBoxInput.text = "";
+        if (allEmojiList.length === 0) {
+            emojiScannerProc.running = true;
+        }
+        filterEmoji();
         isPaletteOpen = true;
     }
 
@@ -465,13 +816,26 @@ print(json.dumps(apps))
         if (paletteTab === "apps") {
             if (filteredAppsList.length > 0 && paletteSelectedIndex >= 0 && paletteSelectedIndex < filteredAppsList.length) {
                 let app = filteredAppsList[paletteSelectedIndex];
-                actionRunner.exec(["sh", "-c", app.exec + " &"]);
+                if (app.isTimer) {
+                    startTimer(app.duration);
+                } else {
+                    actionRunner.exec(["sh", "-c", app.exec + " &"]);
+                    appUsage[app.name] = (appUsage[app.name] || 0) + 1;
+                    usageWriterProc.command = ["python3", "-c", "import json,sys,os; d=os.path.expanduser('~/.cache/quickshell'); os.makedirs(d,exist_ok=True); json.dump(json.loads(sys.argv[1]),open(os.path.join(d,'app-usage.json'),'w'))", JSON.stringify(appUsage)];
+                    usageWriterProc.running = true;
+                }
                 isPaletteOpen = false;
             }
-        } else {
+        } else if (paletteTab === "clipboard") {
             if (filteredClipsList.length > 0 && paletteSelectedIndex >= 0 && paletteSelectedIndex < filteredClipsList.length) {
                 let clip = filteredClipsList[paletteSelectedIndex];
                 actionRunner.exec(["sh", "-c", "printf '%s\\t' '" + clip.id + "' | cliphist decode | wl-copy"]);
+                isPaletteOpen = false;
+            }
+        } else {
+            if (filteredEmojiList.length > 0 && paletteSelectedIndex >= 0 && paletteSelectedIndex < filteredEmojiList.length) {
+                let em = filteredEmojiList[paletteSelectedIndex];
+                actionRunner.exec(["sh", "-c", "printf '%s' \"$1\" | wl-copy", "sh", em.char]);
                 isPaletteOpen = false;
             }
         }
@@ -492,6 +856,62 @@ print(json.dumps(apps))
         function close() { isPaletteOpen = false; }
     }
 
+    IpcHandler {
+        target: "wallpaper"
+        function set(path: string) { setWallpaper(path); }
+        function random() { setRandomWallpaper(); }
+    }
+
+    // =========================================================================
+    // WALLPAPER (background layer, replaces swaybg/hyprpaper/waypaper)
+    // =========================================================================
+    PanelWindow {
+        id: wallpaperWindow
+        anchors {
+            top: true
+            left: true
+            right: true
+            bottom: true
+        }
+        exclusionMode: ExclusionMode.Ignore
+        color: "#11111b"
+        WlrLayershell.layer: WlrLayer.Background
+        WlrLayershell.namespace: "qs-wallpaper"
+        visible: true
+
+        Image {
+            id: wallpaperImg
+            anchors.fill: parent
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            source: wallpaperPath ? "file://" + wallpaperPath : ""
+
+            onSourceChanged: {
+                if (wallpaperPrevPath && wallpaperPrevPath !== wallpaperPath) {
+                    wallpaperFadeImg.source = "file://" + wallpaperPrevPath;
+                    wallpaperFadeImg.opacity = 1;
+                }
+            }
+            onStatusChanged: {
+                if (status === Image.Ready && wallpaperFadeImg.opacity > 0) {
+                    wallpaperFadeImg.opacity = 0;
+                }
+            }
+        }
+
+        Image {
+            id: wallpaperFadeImg
+            anchors.fill: parent
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            opacity: 0
+
+            Behavior on opacity {
+                NumberAnimation { duration: 400 }
+            }
+        }
+    }
+
     // =========================================================================
     // TOP BAR WINDOW
     // =========================================================================
@@ -503,13 +923,16 @@ print(json.dumps(apps))
             right: true
         }
         margins {
-            top: 0
-            left: 0
-            right: 0
+            top: barTopMargin
+            left: barSideMargin
+            right: barSideMargin
         }
         implicitHeight: barHeight
-        exclusiveZone: barHeight
-        color: surfaceColor
+        exclusiveZone: barHeight + barTopMargin
+        color: "transparent"
+        surfaceFormat {
+            opaque: false
+        }
 
         function switchWorkspace(wsNum) {
             focusedWorkspaceId = wsNum;
@@ -547,11 +970,13 @@ print(json.dumps(apps))
             clipScannerProc.running = true;
         }
 
-        // Clean edge-to-edge container
+        // Floating pill container
         Rectangle {
             id: barBackground
             anchors.fill: parent
             color: surfaceColor
+            radius: barRadius
+            clip: true
 
             RowLayout {
                 anchors.fill: parent
@@ -637,27 +1062,42 @@ print(json.dumps(apps))
                     Layout.fillWidth: true
                 }
 
-                // ==================== MIDDLE: Focused Window Title ====================
+                // ==================== MIDDLE: Focused Window Title / Workspace (Settings & Focus Hub) ====================
                 Rectangle {
                     id: titlePill
                     Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
                     implicitHeight: 24
                     implicitWidth: Math.min(windowTitleText.implicitWidth + 20, 400)
                     radius: 12
-                    color: surfaceElevated
-                    visible: showWindowTitle && (Hyprland.activeToplevel && Hyprland.activeToplevel.title && Hyprland.activeToplevel.title.trim() !== "")
+                    color: (activePopup === "settings" || activePopup === "media") ? "#45475a" : (titlePillMouse.containsMouse ? "#313244" : surfaceElevated)
+                    visible: true
 
                     Text {
                         id: windowTitleText
                         anchors.centerIn: parent
                         width: Math.min(implicitWidth, parent.implicitWidth - 16)
-                        text: (Hyprland.activeToplevel && Hyprland.activeToplevel.title) ? Hyprland.activeToplevel.title : ""
+                        text: (showWindowTitle && Hyprland.activeToplevel && Hyprland.activeToplevel.title && Hyprland.activeToplevel.title.trim() !== "") ? Hyprland.activeToplevel.title : ("󰖚  " + focusedWorkspaceId)
                         font.family: "JetBrainsMonoNL Nerd Font Mono"
                         font.pixelSize: 11
                         font.weight: Font.Medium
                         color: "#cdd6f4"
                         elide: Text.ElideRight
                         horizontalAlignment: Text.AlignHCenter
+                    }
+
+                    MouseArea {
+                        id: titlePillMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+                        onClicked: (mouse) => {
+                            if (mouse.button === Qt.MiddleButton) {
+                                togglePopup("media");
+                            } else {
+                                togglePopup("settings");
+                            }
+                        }
                     }
                 }
 
@@ -666,10 +1106,49 @@ print(json.dumps(apps))
                     Layout.fillWidth: true
                 }
 
-                // ==================== RIGHT: WiFi, BT, Battery, Time ====================
+                // ==================== RIGHT: Timer, WiFi, BT, Battery, Time ====================
                 RowLayout {
                     spacing: 8
                     Layout.alignment: Qt.AlignVCenter
+
+                    // Timer Pill (active countdown, click to cancel)
+                    Rectangle {
+                        id: timerPill
+                        visible: timerEndEpoch > 0
+                        implicitHeight: 24
+                        implicitWidth: timerRow.implicitWidth + 12
+                        radius: 12
+                        color: timerPillMouse.containsMouse ? "#f38ba8" : "#313244"
+
+                        RowLayout {
+                            id: timerRow
+                            anchors.centerIn: parent
+                            spacing: 4
+
+                            Text {
+                                text: "󰄒"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 13
+                                color: "#fab387"
+                            }
+
+                            Text {
+                                text: timerLabel
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                font.bold: true
+                                color: "#cdd6f4"
+                            }
+                        }
+
+                        MouseArea {
+                            id: timerPillMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: cancelTimer()
+                        }
+                    }
 
                     // WiFi Indicator Pill
                     Rectangle {
@@ -846,6 +1325,38 @@ print(json.dumps(apps))
     }
 
     // =========================================================================
+    // CLICK-TO-DISMISS OVERLAY (closes popup/palette on empty region click)
+    // =========================================================================
+    PanelWindow {
+        id: dismissOverlay
+        anchors { top: true; left: true; right: true; bottom: true }
+        exclusionMode: ExclusionMode.Ignore
+        color: "transparent"
+        surfaceFormat { opaque: false }
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "qs-dismiss"
+        visible: activePopup !== "" || isPaletteOpen
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: {
+                activePopup = "";
+                isPaletteOpen = false;
+            }
+        }
+    }
+
+    HyprlandFocusGrab {
+        id: popupFocusGrab
+        active: activePopup !== "" || isPaletteOpen
+        windows: [quickSettingsPopup, mediaPopup, palettePopup]
+        onCleared: {
+            activePopup = "";
+            isPaletteOpen = false;
+        }
+    }
+
+    // =========================================================================
     // ANDROID / DMS-INSPIRED MATERIAL YOU QUICK SETTINGS PANEL
     // =========================================================================
     PanelWindow {
@@ -855,14 +1366,18 @@ print(json.dumps(apps))
             right: true
         }
         margins {
-            top: barHeight + 4
+            top: barHeight + barTopMargin + 4
             right: 8
         }
         implicitWidth: 380
         implicitHeight: 520
+        exclusionMode: ExclusionMode.Ignore
         color: "transparent"
-        surfaceFormat.opaque: false
+        surfaceFormat {
+            opaque: false
+        }
         WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.namespace: "qs-quicksettings"
         visible: activePopup !== ""
 
         // Main Material You Surface Card
@@ -1219,52 +1734,80 @@ print(json.dumps(apps))
                         }
                     }
 
-                    // Material 3 Brightness Slider Pill
+                    // Sleek Line Brightness Slider
                     Rectangle {
                         id: brightSlider
                         Layout.fillWidth: true
-                        implicitHeight: 46
-                        radius: 23
+                        implicitHeight: 48
+                        radius: 14
                         color: "#25273a"
-                        clip: true
 
-                        Rectangle {
-                            width: parent.width * (currentBrightness / 100)
-                            height: parent.height
-                            radius: 23
-                            color: "#f9e2af"
-                            opacity: 0.9
-                            Behavior on width { NumberAnimation { duration: 80 } }
-                        }
-
-                        RowLayout {
+                        ColumnLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 16
                             anchors.rightMargin: 16
+                            anchors.topMargin: 8
+                            anchors.bottomMargin: 8
+                            spacing: 6
 
-                            Text {
-                                text: "󰃠"
-                                font.family: "JetBrainsMonoNL Nerd Font Mono"
-                                font.pixelSize: 16
-                                color: (currentBrightness > 25) ? "#11111b" : "#cdd6f4"
+                            RowLayout {
+                                Layout.fillWidth: true
+
+                                Text {
+                                    text: "󰃠"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 14
+                                    color: "#f9e2af"
+                                }
+
+                                Text {
+                                    text: "Brightness"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Text {
+                                    text: currentBrightness + "%"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: "#f9e2af"
+                                }
                             }
 
-                            Text {
-                                text: "Brightness"
-                                font.family: "JetBrainsMonoNL Nerd Font Mono"
-                                font.pixelSize: 12
-                                font.bold: true
-                                color: (currentBrightness > 45) ? "#11111b" : "#cdd6f4"
-                            }
+                            // Slider Line Track
+                            Item {
+                                Layout.fillWidth: true
+                                implicitHeight: 6
 
-                            Item { Layout.fillWidth: true }
+                                Rectangle {
+                                    id: brightTrack
+                                    anchors.fill: parent
+                                    radius: 3
+                                    color: "#313244"
 
-                            Text {
-                                text: currentBrightness + "%"
-                                font.family: "JetBrainsMonoNL Nerd Font Mono"
-                                font.pixelSize: 12
-                                font.bold: true
-                                color: (currentBrightness > 80) ? "#11111b" : "#cdd6f4"
+                                    Rectangle {
+                                        height: parent.height
+                                        width: parent.width * (Math.max(5, Math.min(100, currentBrightness)) / 100)
+                                        radius: 3
+                                        color: "#f9e2af"
+                                        Behavior on width { NumberAnimation { duration: 60 } }
+                                    }
+
+                                    // Slider Line Thumb Handle
+                                    Rectangle {
+                                        width: 12
+                                        height: 12
+                                        radius: 6
+                                        color: "#f9e2af"
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: Math.max(0, Math.min(parent.width - width, (parent.width * (currentBrightness / 100)) - (width / 2)))
+                                    }
+                                }
                             }
                         }
 
@@ -1272,12 +1815,19 @@ print(json.dumps(apps))
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             function updatePos(mouse) {
-                                let pct = (mouse.x / width) * 100;
+                                let margin = 16;
+                                let trackWidth = width - (margin * 2);
+                                let relX = Math.max(0, Math.min(trackWidth, mouse.x - margin));
+                                let pct = (relX / trackWidth) * 100;
                                 setBrightness(pct);
                             }
                             onClicked: mouse => updatePos(mouse)
                             onPositionChanged: mouse => {
                                 if (pressed) updatePos(mouse);
+                            }
+                            onWheel: wheel => {
+                                let delta = wheel.angleDelta.y > 0 ? 5 : -5;
+                                setBrightness(currentBrightness + delta);
                             }
                         }
                     }
@@ -1341,6 +1891,10 @@ print(json.dumps(apps))
                             onClicked: mouse => updatePos(mouse)
                             onPositionChanged: mouse => {
                                 if (pressed) updatePos(mouse);
+                            }
+                            onWheel: wheel => {
+                                let delta = wheel.angleDelta.y > 0 ? 5 : -5;
+                                setVolume(currentVolume + delta);
                             }
                         }
                     }
@@ -1682,7 +2236,7 @@ print(json.dumps(apps))
                             width: ListView.view.width
                             implicitHeight: visible ? 42 : 0
                             radius: 12
-                            color: itemMouse.containsMouse ? "#313244" : "#1e1e2e"
+                            color: itemMouse.containsMouse ? "#313244" : "#25273a"
 
                             RowLayout {
                                 anchors.fill: parent
@@ -2038,7 +2592,7 @@ print(json.dumps(apps))
                             width: ListView.view.width
                             implicitHeight: 44
                             radius: 12
-                            color: btItemMouse.containsMouse ? "#313244" : "#1e1e2e"
+                            color: btItemMouse.containsMouse ? "#313244" : "#25273a"
 
                             RowLayout {
                                 anchors.fill: parent
@@ -2069,7 +2623,7 @@ print(json.dumps(apps))
                                         text: modelData.mac
                                         font.family: "JetBrainsMonoNL Nerd Font Mono"
                                         font.pixelSize: 10
-                                        color: "#6c7086"
+                                        color: "#a6adc8"
                                     }
                                 }
 
@@ -2202,7 +2756,8 @@ print(json.dumps(apps))
                             model: [
                                 { id: "theme", label: "🎨 Theme" },
                                 { id: "bar", label: "󰮯 Bar" },
-                                { id: "system", label: "⚙ System" }
+                                { id: "system", label: "⚙ System" },
+                                { id: "wallpaper", label: "󰉉 Wall" }
                             ]
 
                             Rectangle {
@@ -2225,7 +2780,10 @@ print(json.dumps(apps))
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: settingsTab = tabBtn.modelData.id
+                                    onClicked: {
+                                        settingsTab = tabBtn.modelData.id;
+                                        if (tabBtn.modelData.id === "wallpaper") wallpaperScannerProc.running = true;
+                                    }
                                 }
                             }
                         }
@@ -2276,7 +2834,7 @@ print(json.dumps(apps))
                                             implicitHeight: 34
                                             radius: 17
                                             color: colorDot.modelData.color
-                                            border.color: accentColor === colorDot.modelData.color ? "#ffffff" : "transparent"
+                                            border.color: accentColor === colorDot.modelData.color ? "#cdd6f4" : "transparent"
                                             border.width: 2
 
                                             Text {
@@ -2685,6 +3243,968 @@ print(json.dumps(apps))
 
                         Item { Layout.fillHeight: true }
                     }
+
+                    // TAB 4: WALLPAPER
+                    ColumnLayout {
+                        visible: settingsTab === "wallpaper"
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 10
+
+                        // Header: current wallpaper + random button
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 44
+                            radius: 14
+                            color: "#25273a"
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 8
+                                spacing: 8
+
+                                Text {
+                                    text: "󰉉"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 14
+                                    color: accentColor
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+
+                                    Text {
+                                        text: "Wallpaper"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                        color: "#cdd6f4"
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: wallpaperPath ? wallpaperPath.split("/").pop() : "None"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 10
+                                        color: "#a6adc8"
+                                        elide: Text.ElideMiddle
+                                    }
+                                }
+
+                                Rectangle {
+                                    implicitHeight: 30
+                                    implicitWidth: wpRandomRow.implicitWidth + 16
+                                    radius: 15
+                                    color: wpRandomMouse.containsMouse ? accentColor : "#313244"
+
+                                    RowLayout {
+                                        id: wpRandomRow
+                                        anchors.centerIn: parent
+                                        spacing: 5
+
+                                        Text {
+                                            text: "󰒝"
+                                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                            font.pixelSize: 12
+                                            color: wpRandomMouse.containsMouse ? "#11111b" : "#fab387"
+                                        }
+                                        Text {
+                                            text: "Random"
+                                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                            font.pixelSize: 11
+                                            font.bold: true
+                                            color: wpRandomMouse.containsMouse ? "#11111b" : "#cdd6f4"
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: wpRandomMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: setRandomWallpaper()
+                                    }
+                                }
+                            }
+                        }
+
+                        // Thumbnail Grid
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            GridView {
+                                id: wallpaperGrid
+                                anchors.fill: parent
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                cellWidth: 104
+                                cellHeight: 70
+                                model: wallpaperList
+
+                                delegate: Rectangle {
+                                    id: wpCell
+                                    required property var modelData
+                                    required property int index
+                                    width: wallpaperGrid.cellWidth - 6
+                                    height: wallpaperGrid.cellHeight - 6
+                                    radius: 6
+                                    color: "#313244"
+                                    border.color: (wallpaperPath === wallpaperDir + "/" + wpCell.modelData) ? accentColor : "transparent"
+                                    border.width: 2
+
+                                    Image {
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true
+                                        sourceSize.width: 160
+                                        sourceSize.height: 104
+                                        source: "file://" + wallpaperDir + "/" + wpCell.modelData
+                                    }
+
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: setWallpaper(wallpaperDir + "/" + wpCell.modelData)
+                                    }
+                                }
+                            }
+
+                            // Empty state
+                            ColumnLayout {
+                                visible: wallpaperList.length === 0
+                                anchors.centerIn: parent
+                                spacing: 8
+
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: "󰉉"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 24
+                                    color: "#45475a"
+                                }
+
+                                Text {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    text: "No images in ~/Pictures/wallpapers"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 11
+                                    color: "#a6adc8"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // MEDIA CONTROLS & SCREEN TIME HUB (click the window title pill)
+    // =========================================================================
+    PanelWindow {
+        id: mediaPopup
+        anchors {
+            top: true
+        }
+        margins {
+            top: barHeight + barTopMargin + 4
+        }
+        implicitWidth: 460
+        implicitHeight: 560
+        exclusionMode: ExclusionMode.Ignore
+        color: "transparent"
+        surfaceFormat {
+            opaque: false
+        }
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.aboveWindows: true
+        WlrLayershell.namespace: "qs-media"
+        visible: activePopup === "media"
+
+        property var player: currentMprisPlayer()
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 18
+            color: surfaceColor
+            border.color: "#313244"
+            border.width: 1
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 16
+                spacing: 12
+
+                // Header
+                RowLayout {
+                    Layout.fillWidth: true
+
+                    Text {
+                        text: "Focus"
+                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                        font.pixelSize: 15
+                        font.bold: true
+                        color: "#cdd6f4"
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Rectangle {
+                        implicitHeight: 26
+                        implicitWidth: 26
+                        radius: 13
+                        color: mediaCloseMouse.containsMouse ? "#45475a" : surfaceElevated
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: "󰅖"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 12
+                            color: "#a6adc8"
+                        }
+                        MouseArea {
+                            id: mediaCloseMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: activePopup = ""
+                        }
+                    }
+                }
+
+                // ===== Timer Section =====
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: timerCol.implicitHeight + 20
+                    radius: 12
+                    color: surfaceElevated
+
+                    ColumnLayout {
+                        id: timerCol
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 8
+
+                        RowLayout {
+                            Layout.fillWidth: true
+
+                            Text {
+                                text: "󰄒"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 14
+                                color: "#fab387"
+                            }
+
+                            Text {
+                                text: timerEndEpoch > 0 ? timerLabel : "Timer"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 20
+                                font.bold: true
+                                color: timerEndEpoch > 0 ? "#cdd6f4" : "#6c7086"
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Rectangle {
+                                visible: timerEndEpoch > 0
+                                implicitHeight: 24
+                                implicitWidth: cancelTimerRow.implicitWidth + 14
+                                radius: 12
+                                color: cancelTimerMouse.containsMouse ? "#f38ba8" : "#313244"
+
+                                RowLayout {
+                                    id: cancelTimerRow
+                                    anchors.centerIn: parent
+                                    spacing: 4
+                                    Text {
+                                        text: "󰆴"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 11
+                                        color: cancelTimerMouse.containsMouse ? "#11111b" : "#f38ba8"
+                                    }
+                                    Text {
+                                        text: "Cancel"
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 11
+                                        color: cancelTimerMouse.containsMouse ? "#11111b" : "#f38ba8"
+                                    }
+                                }
+                                MouseArea {
+                                    id: cancelTimerMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: cancelTimer()
+                                }
+                            }
+                        }
+
+                        // Presets (hidden while a timer runs)
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            visible: timerEndEpoch === 0
+
+                            Repeater {
+                                model: [{ label: "5m", ms: 300000 }, { label: "10m", ms: 600000 }, { label: "25m", ms: 1500000 }, { label: "45m", ms: 2700000 }, { label: "1h", ms: 3600000 }]
+
+                                Rectangle {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    implicitHeight: 26
+                                    radius: 13
+                                    color: presetMouse.containsMouse ? "#45475a" : "#313244"
+
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: parent.modelData.label
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        color: "#cdd6f4"
+                                    }
+                                    MouseArea {
+                                        id: presetMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: startTimer(parent.modelData.ms)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ===== Media Player Section =====
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: mediaCol.implicitHeight + 20
+                    radius: 12
+                    color: surfaceElevated
+
+                    ColumnLayout {
+                        id: mediaCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 10
+                        spacing: 8
+
+                        // No player state
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: !mediaPopup.player
+
+                            Text {
+                                text: "󰎈"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 14
+                                color: "#6c7086"
+                            }
+                            Text {
+                                text: "No media playing"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 12
+                                color: "#a6adc8"
+                            }
+                        }
+
+                        // Player info + switcher
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: !!mediaPopup.player
+
+                            Rectangle {
+                                visible: Mpris.players.length > 1
+                                implicitHeight: 22
+                                implicitWidth: 22
+                                radius: 11
+                                color: prevPlayerMouse.containsMouse ? "#45475a" : "#313244"
+                                enabled: Mpris.players.length > 1
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰅈"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 10
+                                    color: prevPlayerMouse.containsMouse ? "#cdd6f4" : "#a6adc8"
+                                }
+                                MouseArea {
+                                    id: prevPlayerMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: parent.enabled
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        mprisIndex = (mprisIndex - 1 + Mpris.players.length) % Mpris.players.length;
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: mediaPopup.player ? mediaPopup.player.identity : ""
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                font.bold: true
+                                color: "#a6adc8"
+                                elide: Text.ElideRight
+                                Layout.maximumWidth: 160
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Rectangle {
+                                visible: Mpris.players.length > 1
+                                implicitHeight: 22
+                                implicitWidth: 22
+                                radius: 11
+                                color: nextPlayerMouse.containsMouse ? "#45475a" : "#313244"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰅁"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 10
+                                    color: nextPlayerMouse.containsMouse ? "#cdd6f4" : "#a6adc8"
+                                }
+                                MouseArea {
+                                    id: nextPlayerMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        mprisIndex = (mprisIndex + 1) % Mpris.players.length;
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: !!mediaPopup.player
+                            Layout.fillWidth: true
+                            text: mediaPopup.player && mediaPopup.player.trackTitle ? mediaPopup.player.trackTitle : "Unknown title"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 13
+                            font.bold: true
+                            color: "#cdd6f4"
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            visible: !!mediaPopup.player && mediaPopup.player.trackArtists && mediaPopup.player.trackArtists.join(", ") !== ""
+                            Layout.fillWidth: true
+                            text: mediaPopup.player ? mediaPopup.player.trackArtists.join(", ") : ""
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 11
+                            color: "#a6adc8"
+                            elide: Text.ElideRight
+                        }
+
+                        // Progress bar (click/drag to seek)
+                        Item {
+                            visible: !!mediaPopup.player && mediaPopup.player.length > 0
+                            Layout.fillWidth: true
+                            implicitHeight: 18
+
+                            Rectangle {
+                                id: progressTrack
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 5
+                                radius: 2.5
+                                color: "#313244"
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    radius: 2.5
+                                    width: {
+                                        let p = mediaPopup.player;
+                                        if (!p || !p.length) return 0;
+                                        return parent.width * Math.min(1, Math.max(0, p.position / p.length));
+                                    }
+                                    color: accentColor
+                                }
+
+                                Rectangle {
+                                    visible: !!mediaPopup.player && mediaPopup.player.canSeek
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    x: {
+                                        let p = mediaPopup.player;
+                                        if (!p || !p.length) return 0;
+                                        return Math.max(0, Math.min(parent.width - 10, parent.width * (p.position / p.length) - 5));
+                                    }
+                                    width: 10
+                                    height: 10
+                                    radius: 5
+                                    color: "#cdd6f4"
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                anchors.topMargin: -6
+                                anchors.bottomMargin: -6
+                                enabled: !!mediaPopup.player && mediaPopup.player.canSeek && mediaPopup.player.length > 0
+                                cursorShape: Qt.PointingHandCursor
+                                hoverEnabled: true
+                                onPressed: (mouse) => seekTo(mouse.x / width)
+                                onPositionChanged: (mouse) => {
+                                    if (pressed) seekTo(mouse.x / width);
+                                }
+                            }
+                        }
+
+                        // Time labels
+                        RowLayout {
+                            visible: !!mediaPopup.player && mediaPopup.player.length > 0
+                            Layout.fillWidth: true
+
+                            Text {
+                                text: mediaPopup.player ? fmtMediaTime(mediaPopup.player.position) : "0:00"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 10
+                                color: "#a6adc8"
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            Text {
+                                text: mediaPopup.player ? "-" + fmtMediaTime(mediaPopup.player.length - mediaPopup.player.position) : ""
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 10
+                                color: "#a6adc8"
+                            }
+                        }
+
+                        // Transport buttons
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: !!mediaPopup.player
+                            spacing: 8
+
+                            Item { Layout.fillWidth: true }
+
+                            Rectangle {
+                                implicitHeight: 32
+                                implicitWidth: 32
+                                radius: 16
+                                color: prevTrackMouse.containsMouse ? "#45475a" : "#313244"
+                                opacity: mediaPopup.player && mediaPopup.player.canGoPrevious ? 1 : 0.4
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰒮"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 15
+                                    color: "#cdd6f4"
+                                }
+                                MouseArea {
+                                    id: prevTrackMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (mediaPopup.player && mediaPopup.player.canGoPrevious) mediaPopup.player.previous();
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                implicitHeight: 38
+                                implicitWidth: 38
+                                radius: 19
+                                color: playPauseMouse.containsMouse ? accentColor : "#45475a"
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: (mediaPopup.player && mediaPopup.player.isPlaying) ? "󰏤" : "󰐊"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 17
+                                    color: playPauseMouse.containsMouse ? "#11111b" : "#cdd6f4"
+                                }
+                                MouseArea {
+                                    id: playPauseMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (mediaPopup.player && mediaPopup.player.canTogglePlaying) mediaPopup.player.togglePlaying();
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                implicitHeight: 32
+                                implicitWidth: 32
+                                radius: 16
+                                color: nextTrackMouse.containsMouse ? "#45475a" : "#313244"
+                                opacity: mediaPopup.player && mediaPopup.player.canGoNext ? 1 : 0.4
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "󰒭"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 15
+                                    color: "#cdd6f4"
+                                }
+                                MouseArea {
+                                    id: nextTrackMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (mediaPopup.player && mediaPopup.player.canGoNext) mediaPopup.player.next();
+                                    }
+                                }
+                            }
+
+                            Item { Layout.fillWidth: true }
+                        }
+                    }
+                }
+
+                // ===== Screen Time Section =====
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Text {
+                            text: "󰔟"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 13
+                            color: accentColor
+                        }
+
+                        Text {
+                            text: "Screen Time Today"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 12
+                            font.bold: true
+                            color: "#cdd6f4"
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Text {
+                            text: fmtScreenTime(stTodayTotal())
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 12
+                            font.bold: true
+                            color: accentColor
+                        }
+
+                        Rectangle {
+                            implicitHeight: 22
+                            implicitWidth: 22
+                            radius: 11
+                            color: stResetMouse.containsMouse ? "#f38ba8" : surfaceElevated
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰃢"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                color: stResetMouse.containsMouse ? "#11111b" : "#f38ba8"
+                            }
+                            MouseArea {
+                                id: stResetMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: resetScreenTimeToday()
+                            }
+                        }
+                    }
+
+                    // Empty state
+                    Text {
+                        visible: stTodayList().length === 0
+                        text: "No screen time tracked yet today"
+                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                        font.pixelSize: 11
+                        color: "#a6adc8"
+                    }
+
+                    ListView {
+                        id: stListView
+                        visible: stTodayList().length > 0
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        spacing: 6
+                        model: stTodayList()
+
+                        delegate: Rectangle {
+                            id: stRow
+                            required property var modelData
+                            required property int index
+                            width: stListView.width
+                            implicitHeight: 30
+                            radius: 6
+                            color: stRowMouse.containsMouse ? surfaceElevated : "transparent"
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                spacing: 2
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+
+                                    Text {
+                                        text: stRow.modelData.name
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        color: "#cdd6f4"
+                                        elide: Text.ElideRight
+                                        Layout.maximumWidth: stListView.width - 70
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    Text {
+                                        text: fmtScreenTime(stRow.modelData.secs)
+                                        font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                        font.pixelSize: 11
+                                        color: "#a6adc8"
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 4
+                                    radius: 2
+                                    color: "#313244"
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        radius: 2
+                                        width: {
+                                            let arr = stTodayList();
+                                            let maxSecs = arr.length > 0 ? arr[0].secs : 1;
+                                            return parent.width * Math.max(0.02, stRow.modelData.secs / maxSecs);
+                                        }
+                                        color: accentColor
+                                        opacity: Math.max(0.35, 1 - stRow.index * 0.12)
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: stRowMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // NOTIFICATION DAEMON (freedesktop spec, built-in)
+    // =========================================================================
+    NotificationServer {
+        id: notifServer
+        keepOnReload: false
+        bodySupported: true
+        actionsSupported: true
+        persistenceSupported: true
+        onNotification: (notif) => {
+            notif.tracked = true;
+        }
+    }
+
+    Connections {
+        target: notifServer.trackedNotifications
+        function onValuesChanged() {
+            notifPopup.visible = notifServer.trackedNotifications.values.length > 0;
+            notifPopup.implicitHeight = Math.min(470, Math.max(60, notifList.contentHeight + 16));
+        }
+    }
+
+    Connections {
+        target: notifList
+        function onContentHeightChanged() {
+            notifPopup.implicitHeight = Math.min(470, Math.max(60, notifList.contentHeight + 16));
+        }
+    }
+
+    PanelWindow {
+        id: notifPopup
+        anchors {
+            top: true
+            right: true
+        }
+        margins {
+            top: barHeight + barTopMargin + 10
+            right: barSideMargin
+        }
+        implicitWidth: 350
+        implicitHeight: 72
+        exclusionMode: ExclusionMode.Ignore
+        color: "transparent"
+        surfaceFormat {
+            opaque: false
+        }
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.aboveWindows: true
+        WlrLayershell.namespace: "qs-notifications"
+        visible: false
+
+        ListView {
+            id: notifList
+            anchors.fill: parent
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            spacing: 10
+            verticalLayoutDirection: ListView.BottomToTop
+            model: notifServer.trackedNotifications
+
+            delegate: Rectangle {
+                id: notifCard
+                required property var modelData
+                width: notifList.width
+                implicitHeight: notifCol.implicitHeight + 22
+                radius: 14
+                color: surfaceColor
+                border.color: "#313244"
+                border.width: 1
+
+                Timer {
+                    interval: {
+                        let t = notifCard.modelData.expireTimeout;
+                        if (notifCard.modelData.urgency === NotificationUrgency.Critical || notifCard.modelData.resident) return 0;
+                        return t > 0 ? t : 5000;
+                    }
+                    running: interval > 0
+                    repeat: false
+                    onTriggered: notifCard.modelData.dismiss()
+                }
+
+                ColumnLayout {
+                    id: notifCol
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 8
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        IconImage {
+                            visible: !!notifCard.modelData.appIcon
+                            source: notifCard.modelData.appIcon
+                            implicitSize: 28
+                            asynchronous: true
+                            mipmap: true
+                        }
+
+                        Text {
+                            visible: !notifCard.modelData.appIcon
+                            text: "󰂚"
+                            font.family: "JetBrainsMonoNL Nerd Font Mono"
+                            font.pixelSize: 18
+                            color: accentColor
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+
+                            Text {
+                                visible: !!notifCard.modelData.summary
+                                Layout.fillWidth: true
+                                text: notifCard.modelData.summary
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 12
+                                font.bold: true
+                                color: "#cdd6f4"
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                visible: !!notifCard.modelData.body
+                                Layout.fillWidth: true
+                                text: notifCard.modelData.body
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                color: "#a6adc8"
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+
+                        Rectangle {
+                            implicitHeight: 22
+                            implicitWidth: 22
+                            radius: 11
+                            color: notifCloseMouse.containsMouse ? "#f38ba8" : "#45475a"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "󰅖"
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                color: notifCloseMouse.containsMouse ? "#11111b" : "#a6adc8"
+                            }
+                            MouseArea {
+                                id: notifCloseMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: notifCard.modelData.dismiss()
+                            }
+                        }
+                    }
+
+                    // Action buttons
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        visible: notifCard.modelData.actions.length > 0
+
+                        Repeater {
+                            model: notifCard.modelData.actions
+
+                            Rectangle {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 26
+                                radius: 13
+                                color: notifActionMouse.containsMouse ? accentColor : "#313244"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: parent.modelData.text
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 11
+                                    font.bold: true
+                                    color: notifActionMouse.containsMouse ? "#11111b" : "#cdd6f4"
+                                    elide: Text.ElideRight
+                                    width: parent.width - 10
+                                    horizontalAlignment: Text.AlignHCenter
+                                }
+                                MouseArea {
+                                    id: notifActionMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        parent.modelData.invoke();
+                                        notifCard.modelData.dismiss();
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2699,11 +4219,15 @@ print(json.dumps(apps))
             top: true
         }
         margins {
-            top: barHeight + 4
+            top: barHeight + barTopMargin + 4
         }
         implicitWidth: 540
         implicitHeight: 480
-        color: surfaceColor
+        exclusionMode: ExclusionMode.Ignore
+        color: "transparent"
+        surfaceFormat {
+            opaque: false
+        }
         WlrLayershell.layer: WlrLayer.Overlay
         WlrLayershell.keyboardFocus: isPaletteOpen ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
         WlrLayershell.aboveWindows: true
@@ -2721,7 +4245,6 @@ print(json.dumps(apps))
                 anchors.fill: parent
                 anchors.margins: 14
                 spacing: 10
-
                 // Header: Mode Switcher & Actions
                 RowLayout {
                     Layout.fillWidth: true
@@ -2759,8 +4282,7 @@ print(json.dumps(apps))
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 paletteTab = "apps";
-                                paletteSearch = "";
-                                filterApps();
+                                searchBoxInput.text = "";
                                 searchBoxInput.forceActiveFocus();
                             }
                         }
@@ -2798,8 +4320,48 @@ print(json.dumps(apps))
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 paletteTab = "clipboard";
-                                paletteSearch = "";
+                                searchBoxInput.text = "";
                                 clipScannerProc.running = true;
+                                searchBoxInput.forceActiveFocus();
+                            }
+                        }
+                    }
+
+                    // Emoji Tab
+                    Rectangle {
+                        implicitHeight: 28
+                        implicitWidth: emojiTabRow.implicitWidth + 18
+                        radius: 14
+                        color: (paletteTab === "emoji") ? accentColor : (emojiTabMouse.containsMouse ? "#45475a" : surfaceElevated)
+
+                        RowLayout {
+                            id: emojiTabRow
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Text {
+                                text: "😀"
+                                font.pixelSize: 13
+                            }
+                            Text {
+                                text: "Emoji" + (allEmojiList.length > 0 ? " (" + allEmojiList.length + ")" : "")
+                                font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                font.pixelSize: 11
+                                font.bold: true
+                                color: (paletteTab === "emoji") ? "#11111b" : "#cdd6f4"
+                            }
+                        }
+                        MouseArea {
+                            id: emojiTabMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                paletteTab = "emoji";
+                                if (allEmojiList.length === 0) {
+                                    emojiScannerProc.running = true;
+                                }
+                                searchBoxInput.text = "";
+                                filterEmoji();
                                 searchBoxInput.forceActiveFocus();
                             }
                         }
@@ -2903,7 +4465,7 @@ print(json.dumps(apps))
 
                             Text {
                                 anchors.fill: parent
-                                text: paletteTab === "apps" ? "Type to search applications..." : "Type to search clipboard history..."
+                                text: paletteTab === "apps" ? "Search apps or type 'timer 10m'..." : (paletteTab === "clipboard" ? "Type to search clipboard history..." : "Type to search emojis...")
                                 font.family: "JetBrainsMonoNL Nerd Font Mono"
                                 font.pixelSize: 12
                                 color: "#6c7086"
@@ -2914,8 +4476,10 @@ print(json.dumps(apps))
                                 paletteSearch = text;
                                 if (paletteTab === "apps") {
                                     filterApps();
-                                } else {
+                                } else if (paletteTab === "clipboard") {
                                     filterClips();
+                                } else {
+                                    filterEmoji();
                                 }
                             }
 
@@ -2942,6 +4506,8 @@ print(json.dumps(apps))
                                 event.accepted = true;
                                 if (paletteTab === "apps") {
                                     openClipboard();
+                                } else if (paletteTab === "clipboard") {
+                                    openEmoji();
                                 } else {
                                     openLauncher();
                                 }
@@ -2973,7 +4539,7 @@ print(json.dumps(apps))
                     boundsBehavior: Flickable.StopAtBounds
                     spacing: 4
 
-                    model: paletteTab === "apps" ? filteredAppsList : filteredClipsList
+                    model: paletteTab === "apps" ? filteredAppsList : (paletteTab === "clipboard" ? filteredClipsList : filteredEmojiList)
 
                     delegate: Rectangle {
                         id: paletteItemCard
@@ -2984,7 +4550,7 @@ print(json.dumps(apps))
 
                         width: paletteListView.width
                         implicitHeight: 44
-                        radius: 10
+                        radius: 12
                         color: isSelected ? "#313244" : (itemCardMouse.containsMouse ? "#25273a" : "transparent")
                         border.color: isSelected ? accentColor : "transparent"
                         border.width: 1
@@ -3012,12 +4578,28 @@ print(json.dumps(apps))
                                 }
 
                                 Text {
-                                    visible: paletteTab === "apps" && (!modelData.icon_path || appIconImg.status !== Image.Ready)
+                                    visible: paletteTab === "apps" && !modelData.isTimer && (!modelData.icon_path || appIconImg.status !== Image.Ready)
                                     anchors.centerIn: parent
                                     text: "󰀻"
                                     font.family: "JetBrainsMonoNL Nerd Font Mono"
                                     font.pixelSize: 16
                                     color: paletteItemCard.isSelected ? accentColor : "#a6adc8"
+                                }
+
+                                Text {
+                                    visible: paletteTab === "apps" && !!modelData.isTimer
+                                    anchors.centerIn: parent
+                                    text: "󰄒"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 15
+                                    color: paletteItemCard.isSelected ? accentColor : "#fab387"
+                                }
+
+                                Text {
+                                    visible: paletteTab === "emoji"
+                                    anchors.centerIn: parent
+                                    text: modelData.char || ""
+                                    font.pixelSize: 17
                                 }
 
                                 Text {
@@ -3037,7 +4619,7 @@ print(json.dumps(apps))
 
                                 Text {
                                     Layout.fillWidth: true
-                                    text: paletteTab === "apps" ? modelData.name : modelData.text.replace(/[\r\n]+/g, " ")
+                                    text: paletteTab === "clipboard" ? modelData.text.replace(/[\r\n]+/g, " ") : modelData.name
                                     font.family: "JetBrainsMonoNL Nerd Font Mono"
                                     font.pixelSize: 12
                                     font.bold: true
@@ -3051,7 +4633,7 @@ print(json.dumps(apps))
                                     text: modelData.comment || ""
                                     font.family: "JetBrainsMonoNL Nerd Font Mono"
                                     font.pixelSize: 10
-                                    color: "#6c7086"
+                                    color: "#a6adc8"
                                     elide: Text.ElideRight
                                 }
                             }
@@ -3096,6 +4678,29 @@ print(json.dumps(apps))
                             }
                         }
                     }
+                }
+            }
+
+            // Empty state (apps / clipboard / emoji)
+            ColumnLayout {
+                visible: paletteListView.count === 0
+                anchors.centerIn: parent
+                spacing: 8
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "󰍛"
+                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                    font.pixelSize: 24
+                    color: "#45475a"
+                }
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: paletteTab === "apps" ? "No apps found" : (paletteTab === "clipboard" ? "No clips found" : "No emojis found")
+                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                    font.pixelSize: 11
+                    color: "#a6adc8"
                 }
             }
         }
