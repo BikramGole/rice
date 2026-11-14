@@ -1324,28 +1324,7 @@ print(json.dumps(out))
         }
     }
 
-    // =========================================================================
-    // CLICK-TO-DISMISS OVERLAY (closes popup/palette on empty region click)
-    // =========================================================================
-    PanelWindow {
-        id: dismissOverlay
-        anchors { top: true; left: true; right: true; bottom: true }
-        exclusionMode: ExclusionMode.Ignore
-        color: "transparent"
-        surfaceFormat { opaque: false }
-        WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.namespace: "qs-dismiss"
-        visible: activePopup !== "" || isPaletteOpen
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: {
-                activePopup = "";
-                isPaletteOpen = false;
-            }
-        }
-    }
-
+    // Native Hyprland focus grab: dismiss popups on clicking outside/empty region
     HyprlandFocusGrab {
         id: popupFocusGrab
         active: activePopup !== "" || isPaletteOpen
@@ -1832,52 +1811,80 @@ print(json.dumps(out))
                         }
                     }
 
-                    // Material 3 Volume Slider Pill
+                    // Sleek Line Volume Slider
                     Rectangle {
                         id: volSlider
                         Layout.fillWidth: true
-                        implicitHeight: 46
-                        radius: 23
+                        implicitHeight: 48
+                        radius: 14
                         color: "#25273a"
-                        clip: true
 
-                        Rectangle {
-                            width: isAudioMuted ? 0 : parent.width * (currentVolume / 100)
-                            height: parent.height
-                            radius: 23
-                            color: "#89b4fa"
-                            opacity: 0.9
-                            Behavior on width { NumberAnimation { duration: 80 } }
-                        }
-
-                        RowLayout {
+                        ColumnLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 16
                             anchors.rightMargin: 16
+                            anchors.topMargin: 8
+                            anchors.bottomMargin: 8
+                            spacing: 6
 
-                            Text {
-                                text: isAudioMuted ? "󰝟" : (currentVolume > 50 ? "󰕾" : "󰖀")
-                                font.family: "JetBrainsMonoNL Nerd Font Mono"
-                                font.pixelSize: 16
-                                color: (currentVolume > 25 && !isAudioMuted) ? "#11111b" : "#cdd6f4"
+                            RowLayout {
+                                Layout.fillWidth: true
+
+                                Text {
+                                    text: isAudioMuted ? "󰝟" : (currentVolume > 50 ? "󰕾" : "󰖀")
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 14
+                                    color: isAudioMuted ? "#f38ba8" : "#89b4fa"
+                                }
+
+                                Text {
+                                    text: isAudioMuted ? "Media Muted" : "Media Volume"
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: "#cdd6f4"
+                                }
+
+                                Item { Layout.fillWidth: true }
+
+                                Text {
+                                    text: isAudioMuted ? "0%" : (currentVolume + "%")
+                                    font.family: "JetBrainsMonoNL Nerd Font Mono"
+                                    font.pixelSize: 12
+                                    font.bold: true
+                                    color: isAudioMuted ? "#f38ba8" : "#89b4fa"
+                                }
                             }
 
-                            Text {
-                                text: isAudioMuted ? "Media Muted" : "Media Volume"
-                                font.family: "JetBrainsMonoNL Nerd Font Mono"
-                                font.pixelSize: 12
-                                font.bold: true
-                                color: (currentVolume > 50 && !isAudioMuted) ? "#11111b" : "#cdd6f4"
-                            }
+                            // Slider Line Track
+                            Item {
+                                Layout.fillWidth: true
+                                implicitHeight: 6
 
-                            Item { Layout.fillWidth: true }
+                                Rectangle {
+                                    id: volTrack
+                                    anchors.fill: parent
+                                    radius: 3
+                                    color: "#313244"
 
-                            Text {
-                                text: isAudioMuted ? "0%" : (currentVolume + "%")
-                                font.family: "JetBrainsMonoNL Nerd Font Mono"
-                                font.pixelSize: 12
-                                font.bold: true
-                                color: (currentVolume > 80 && !isAudioMuted) ? "#11111b" : "#cdd6f4"
+                                    Rectangle {
+                                        height: parent.height
+                                        width: isAudioMuted ? 0 : parent.width * (Math.max(0, Math.min(100, currentVolume)) / 100)
+                                        radius: 3
+                                        color: isAudioMuted ? "#f38ba8" : "#89b4fa"
+                                        Behavior on width { NumberAnimation { duration: 60 } }
+                                    }
+
+                                    // Slider Line Thumb Handle
+                                    Rectangle {
+                                        width: 12
+                                        height: 12
+                                        radius: 6
+                                        color: isAudioMuted ? "#f38ba8" : "#89b4fa"
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: isAudioMuted ? 0 : Math.max(0, Math.min(parent.width - width, (parent.width * (currentVolume / 100)) - (width / 2)))
+                                    }
+                                }
                             }
                         }
 
@@ -1885,7 +1892,10 @@ print(json.dumps(out))
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             function updatePos(mouse) {
-                                let pct = (mouse.x / width) * 100;
+                                let margin = 16;
+                                let trackWidth = width - (margin * 2);
+                                let relX = Math.max(0, Math.min(trackWidth, mouse.x - margin));
+                                let pct = (relX / trackWidth) * 100;
                                 setVolume(pct);
                             }
                             onClicked: mouse => updatePos(mouse)
